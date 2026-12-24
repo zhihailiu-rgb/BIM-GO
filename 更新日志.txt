@@ -8,6 +8,18 @@
   3. 版本号规则：功能或行为变化 +0.1，缺陷修复 +0.0.1。
 
 
+v3.34.1　2026-12-24
+----------------------------------------------------------------
+类型：修复（工作台左上角改用 BIM-GO LOGO，并按反馈加大）
+背景：工作台顶栏左上角仍是文字「BIM-GO DIGITAL TWIN」；用户要求换成 LOGO，
+      随后要求「LOGO 稍大一点」。
+改动：
+  - web/index.html：.logo 改 flex 容器，改为 <img src="../preview/assets/bimgo_wordmark.png"
+    class="brand-mark"> + DIGITAL TWIN 小字；.brand-mark 高度 36px；
+  - preview/index.html：#topbar .brand-mark 30px → 36px（两处顶栏 LOGO 尺寸一致）。
+验证：浏览器打开 http://127.0.0.1:8765/ 顶栏左上角正常显示透明底 BIM-GO LOGO，
+      36px 在 60px 顶栏内居中、无溢出。
+
 v3.34.0　2026-12-24
 ----------------------------------------------------------------
 类型：修复（工作台顶部栏跨页签误显 + 嵌入页顶栏闪现）

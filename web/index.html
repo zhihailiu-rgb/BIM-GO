@@ -17,9 +17,9 @@
   }
   header::after{content:""; position:absolute; left:0; right:0; bottom:-1px; height:1px;
     background:linear-gradient(90deg,transparent,rgba(79,209,255,.5),transparent);}
-  .logo{font-weight:700; font-size:18px; letter-spacing:.5px; white-space:nowrap}
-  .logo .dot{color:var(--accent); text-shadow:0 0 14px var(--accent-glow)}
-  .logo .sub{font-size:10px; color:var(--text-faint); font-weight:400; margin-left:4px}
+  .logo{display:flex; align-items:center; gap:10px; white-space:nowrap}
+  .logo .brand-mark{height:36px; width:auto; display:block}
+  .logo .sub{font-size:10px; color:var(--text-faint); font-weight:400; margin-left:2px; letter-spacing:.5px}
   .tabs{display:flex; align-self:stretch; margin-left:20px; gap:6px; align-items:center}
   .tab{
     padding:8px 22px; border:1px solid transparent; border-radius:9px; background:transparent;
@@ -50,7 +50,7 @@
 </head>
 <body>
 <header>
-  <div class="logo">BIM<span class="dot">-</span>GO <span class="sub">DIGITAL TWIN</span></div>
+  <div class="logo"><img src="../preview/assets/bimgo_wordmark.png" alt="BIM-GO" class="brand-mark"><span class="sub">DIGITAL TWIN</span></div>
   <div class="tabs">
     <button class="tab active" data-tab="preview">GLB 预览</button>
     <button class="tab" data-tab="convert">转码</button>
