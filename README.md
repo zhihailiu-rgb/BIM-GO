@@ -2,12 +2,10 @@
 
 **Revit → WEB3D GLB 无损数据资产工作台** · 本地离线运行，中文属性与标准配色直接写入 GLB extras，供数字孪生 / WEB3D 直接复用。
 
-作者：刘志海 · lzh11233@163.com
-
 ## 核心能力
 
 - **全量无损中文属性**：REVIT 内置参数、共享参数、族参数全量提取，按原生 `m_groupElemId` 分组（文字 / 机械 / 约束 / 尺寸标注 / 机械-流量等），单位统一换算为 mm / m² / °C / 度，英文名与中文名并存。
-- **系统分类与精确着色**：离线从 RVT 原生 `RbsSystemType.m_basicSystemType` 还原「系统分类」，按《BIM建模标准》63 类 RGB 烘焙 `baseColorFactor`；IFC4 系统归属与黄蓝机电色同步保留。
+- **系统分类与精确着色**：离线从 RVT 原生 `RbsSystemType.m_basicSystemType` 还原「系统分类」，按《青岛数网BIM建模标准》63 类 RGB 烘焙 `baseColorFactor`；IFC4 系统归属与黄蓝机电色同步保留。
 - **三条离线属性通道**：RvtIO `ParameterDefinitions` 全量解析 + 原生对象记录几何/水力兜底 + 系统分类枚举；无需打开 Revit 即可拿全字段。
 - **转码与预览**：多模型队列并行、逐行 FBX 补面、阶段进度、SHA256 缓存复用、四档减面（preserve / balanced / aggressive / ultra）；预览器自动性能模式，大模型稳定 60 FPS，一体化胶囊坞集成几何统计与实时遥测。
 - **作者署名与轻量交付**：GLB `asset.extras` 带作者与邮箱；零 CDN、零构建，离线 Three.js r128。
