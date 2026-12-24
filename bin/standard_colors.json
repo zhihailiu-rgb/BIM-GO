@@ -1,0 +1,605 @@
+{
+  "source": "BIM建模标准.docx · 模型构件着色要求",
+  "note": "机电管道系统过滤器颜色标准，RGB 值来自文档表格",
+  "items": [
+    {
+      "category": "空调水"
+    },
+    {
+      "name": "冷、热水供水管",
+      "en": "Hot and cold water supply pipes",
+      "rgb": [
+        255,
+        153,
+        0
+      ],
+      "hex": "#FF9900"
+    },
+    {
+      "name": "冷、热水回水管",
+      "en": "Hot and cold water return pipes",
+      "rgb": [
+        255,
+        228,
+        181
+      ],
+      "hex": "#FFE4B5"
+    },
+    {
+      "name": "冷却水供水管",
+      "en": "Cooling water supply pipe",
+      "rgb": [
+        102,
+        153,
+        255
+      ],
+      "hex": "#6699FF"
+    },
+    {
+      "name": "冷却水回水管",
+      "en": "Cooling water return pipe",
+      "rgb": [
+        0,
+        191,
+        255
+      ],
+      "hex": "#00BFFF"
+    },
+    {
+      "name": "供暖热水供水管",
+      "en": "Heating hot water supply pipe",
+      "rgb": [
+        255,
+        10,
+        0
+      ],
+      "hex": "#FF0A00"
+    },
+    {
+      "name": "供暖热水回水管",
+      "en": "Heating hot water return pipe",
+      "rgb": [
+        235,
+        1,
+        15
+      ],
+      "hex": "#EB010F"
+    },
+    {
+      "name": "空调热水回水管",
+      "en": "Air-conditioning hot water return pipe",
+      "rgb": [
+        255,
+        10,
+        0
+      ],
+      "hex": "#FF0A00"
+    },
+    {
+      "name": "空调热水供水管",
+      "en": "Air-conditioning hot water supply pipe",
+      "rgb": [
+        235,
+        1,
+        15
+      ],
+      "hex": "#EB010F"
+    },
+    {
+      "name": "冷冻水供水管",
+      "en": "Chilled water supply pipe",
+      "rgb": [
+        0,
+        255,
+        255
+      ],
+      "hex": "#00FFFF"
+    },
+    {
+      "name": "冷冻水回水管",
+      "en": "Chilled water return pipe",
+      "rgb": [
+        173,
+        216,
+        230
+      ],
+      "hex": "#ADD8E6"
+    },
+    {
+      "name": "冷凝水管",
+      "en": "Condensate pipe",
+      "rgb": [
+        0,
+        0,
+        255
+      ],
+      "hex": "#0000FF"
+    },
+    {
+      "name": "膨胀水管",
+      "en": "Expansion Water Piping",
+      "rgb": [
+        51,
+        153,
+        255
+      ],
+      "hex": "#3399FF"
+    },
+    {
+      "name": "软化水管",
+      "en": "Softening water pipe",
+      "rgb": [
+        153,
+        153,
+        0
+      ],
+      "hex": "#999900"
+    },
+    {
+      "name": "冷媒管",
+      "en": "Refrigerant liquid pipe",
+      "rgb": [
+        75,
+        109,
+        163
+      ],
+      "hex": "#4B6DA3"
+    },
+    {
+      "name": "乙二醇供水管",
+      "en": "Ethylene glycol water supply pipe",
+      "rgb": [
+        0,
+        153,
+        255
+      ],
+      "hex": "#0099FF"
+    },
+    {
+      "name": "乙二醇回水管",
+      "en": "Ethylene glycol return pipe",
+      "rgb": [
+        0,
+        102,
+        204
+      ],
+      "hex": "#0066CC"
+    },
+    {
+      "name": "蒸汽凝结水管",
+      "en": "Steam condensing pipe",
+      "rgb": [
+        255,
+        255,
+        51
+      ],
+      "hex": "#FFFF33"
+    },
+    {
+      "name": "市政高温热水供水管",
+      "en": "Municipal high temperature hot water\nsupply pipe",
+      "rgb": [
+        255,
+        204,
+        51
+      ],
+      "hex": "#FFCC33"
+    },
+    {
+      "name": "市政高温热水回水管",
+      "en": "Municipal high temperature hot water\nreturn pipe",
+      "rgb": [
+        255,
+        204,
+        153
+      ],
+      "hex": "#FFCC99"
+    },
+    {
+      "category": "空调风"
+    },
+    {
+      "name": "空调排风风管",
+      "en": "Exhaust duct of air conditioner",
+      "rgb": [
+        255,
+        153,
+        0
+      ],
+      "hex": "#FF9900"
+    },
+    {
+      "name": "空调送风风管",
+      "en": "Air supply system of air conditioner",
+      "rgb": [
+        102,
+        153,
+        255
+      ],
+      "hex": "#6699FF"
+    },
+    {
+      "name": "通风送风风管",
+      "en": "Air supply system of ventilation",
+      "rgb": [
+        100,
+        100,
+        255
+      ],
+      "hex": "#6464FF"
+    },
+    {
+      "name": "回风风管",
+      "en": "Air return system of air conditioner",
+      "rgb": [
+        255,
+        153,
+        255
+      ],
+      "hex": "#FF99FF"
+    },
+    {
+      "name": "正压送风风管",
+      "en": "Positive pressure supply duct",
+      "rgb": [
+        0,
+        0,
+        255
+      ],
+      "hex": "#0000FF"
+    },
+    {
+      "name": "新风风管",
+      "en": "Fresh air system",
+      "rgb": [
+        0,
+        255,
+        0
+      ],
+      "hex": "#00FF00"
+    },
+    {
+      "name": "排烟风管",
+      "en": "Smoke control system",
+      "rgb": [
+        203,
+        139,
+        53
+      ],
+      "hex": "#CB8B35"
+    },
+    {
+      "name": "补风管",
+      "en": "Air - makeup system",
+      "rgb": [
+        102,
+        153,
+        255
+      ],
+      "hex": "#6699FF"
+    },
+    {
+      "name": "排油烟管",
+      "en": "Lampblack system",
+      "rgb": [
+        204,
+        0,
+        0
+      ],
+      "hex": "#CC0000"
+    },
+    {
+      "name": "通风排风风管",
+      "en": "Exhaust duct of air ventilation",
+      "rgb": [
+        255,
+        100,
+        0
+      ],
+      "hex": "#FF6400"
+    },
+    {
+      "name": "排风兼排烟管",
+      "en": "Exhaust air and smoke exhaust system",
+      "rgb": [
+        255,
+        80,
+        80
+      ],
+      "hex": "#FF5050"
+    },
+    {
+      "name": "送风兼消防补风风管",
+      "en": "Air supply and fire supply duct",
+      "rgb": [
+        255,
+        200,
+        100
+      ],
+      "hex": "#FFC864"
+    },
+    {
+      "category": "给排水"
+    },
+    {
+      "name": "给水管",
+      "en": "Water supply system",
+      "rgb": [
+        0,
+        230,
+        230
+      ],
+      "hex": "#00E6E6"
+    },
+    {
+      "name": "生活热水供水管",
+      "en": "Domestic hot water supply pipe",
+      "rgb": [
+        255,
+        1,
+        255
+      ],
+      "hex": "#FF01FF"
+    },
+    {
+      "name": "生活热水回水管",
+      "en": "Domestic hot water return pipe",
+      "rgb": [
+        255,
+        72,
+        167
+      ],
+      "hex": "#FF48A7"
+    },
+    {
+      "name": "热媒供水管",
+      "en": "Heat media supply pipe",
+      "rgb": [
+        255,
+        100,
+        0
+      ],
+      "hex": "#FF6400"
+    },
+    {
+      "name": "地暖回水管",
+      "en": "Warm the return pipe to the floor",
+      "rgb": [
+        255,
+        80,
+        80
+      ],
+      "hex": "#FF5050"
+    },
+    {
+      "name": "热媒回水管",
+      "en": "Heat media return pipe",
+      "rgb": [
+        255,
+        72,
+        167
+      ],
+      "hex": "#FF48A7"
+    },
+    {
+      "name": "地暖供水管",
+      "en": "Floor heating water   supply pipe",
+      "rgb": [
+        255,
+        170,
+        160
+      ],
+      "hex": "#FFAAA0"
+    },
+    {
+      "name": "市政热水供水管",
+      "en": "Municipal hot water   supply pipe",
+      "rgb": [
+        255,
+        80,
+        80
+      ],
+      "hex": "#FF5050"
+    },
+    {
+      "name": "中水管",
+      "en": "Reclaimed water",
+      "rgb": [
+        140,
+        173,
+        212
+      ],
+      "hex": "#8CADD4"
+    },
+    {
+      "name": "高压细水雾管",
+      "en": "High pressure water   mist pipe",
+      "rgb": [
+        102,
+        153,
+        255
+      ],
+      "hex": "#6699FF"
+    },
+    {
+      "name": "雨水管",
+      "en": "Rain water pipe",
+      "rgb": [
+        255,
+        255,
+        0
+      ],
+      "hex": "#FFFF00"
+    },
+    {
+      "name": "污水管",
+      "en": "Sewage pipe",
+      "rgb": [
+        153,
+        153,
+        0
+      ],
+      "hex": "#999900"
+    },
+    {
+      "name": "废水管",
+      "en": "Waste pipe",
+      "rgb": [
+        153,
+        51,
+        51
+      ],
+      "hex": "#993333"
+    },
+    {
+      "name": "通气管",
+      "en": "Breather pipe",
+      "rgb": [
+        51,
+        0,
+        51
+      ],
+      "hex": "#330033"
+    },
+    {
+      "name": "直饮水管",
+      "en": "Direct drinking water system",
+      "rgb": [
+        0,
+        255,
+        0
+      ],
+      "hex": "#00FF00"
+    },
+    {
+      "name": "循环供水管",
+      "en": "Circulating supply water pipe",
+      "rgb": [
+        51,
+        204,
+        51
+      ],
+      "hex": "#33CC33"
+    },
+    {
+      "name": "循环回水管",
+      "en": "Circulating return water pipe",
+      "rgb": [
+        0,
+        128,
+        0
+      ],
+      "hex": "#008000"
+    },
+    {
+      "name": "消防供水管",
+      "en": "Hydrant pipe",
+      "rgb": [
+        255,
+        0,
+        0
+      ],
+      "hex": "#FF0000"
+    },
+    {
+      "name": "排水管",
+      "en": "Drainage system",
+      "rgb": [
+        140,
+        173,
+        212
+      ],
+      "hex": "#8CADD4"
+    },
+    {
+      "name": "补水管",
+      "en": "Water supply pipe",
+      "rgb": [
+        0,
+        230,
+        230
+      ],
+      "hex": "#00E6E6"
+    },
+    {
+      "name": "泄水管",
+      "en": "Water drain pipe",
+      "rgb": [
+        153,
+        153,
+        0
+      ],
+      "hex": "#999900"
+    },
+    {
+      "name": "气体灭火管",
+      "en": "Gas fire line",
+      "rgb": [
+        255,
+        51,
+        0
+      ],
+      "hex": "#FF3300"
+    },
+    {
+      "name": "蒸汽管",
+      "en": "steam pipe",
+      "rgb": [
+        255,
+        255,
+        102
+      ],
+      "hex": "#FFFF66"
+    },
+    {
+      "name": "预作用消防管",
+      "en": "Pre-acting fire protection system",
+      "rgb": [
+        255,
+        102,
+        0
+      ],
+      "hex": "#FF6600"
+    },
+    {
+      "name": "湿式消防管",
+      "en": "Wet fire protection system",
+      "rgb": [
+        255,
+        153,
+        0
+      ],
+      "hex": "#FF9900"
+    },
+    {
+      "name": "干式消防管",
+      "en": "Dry fire protection system",
+      "rgb": [
+        153,
+        102,
+        51
+      ],
+      "hex": "#996633"
+    },
+    {
+      "name": "消防水炮管",
+      "en": "Fire water cannon",
+      "rgb": [
+        255,
+        0,
+        102
+      ],
+      "hex": "#FF0066"
+    },
+    {
+      "name": "喷淋管",
+      "en": "Fire sprinkler",
+      "rgb": [
+        53,
+        153,
+        255
+      ],
+      "hex": "#3599FF"
+    }
+  ]
+}

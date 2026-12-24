@@ -1,0 +1,116 @@
+"""v3.28.4：按修正后的单位口径重算已有 GLB 的元素表属性（无需重转 RVT）。
+
+背景：v3.5.8~v3.28.3 的 display_value 把 elements.csv 中本已是公制
+(m)/(m²) 的列又乘了 304.8/0.092903，导致面积、长度、宽度、高度全部错值；
+同时车位长/车位宽等族参数（英尺）因关键词未覆盖而漏转。
+
+本模块直接从同目录 elements.csv 重算这些字段并原地更新 GLB 的
+revit_properties / revit_properties_zh / revit_properties_grouped，
+仅覆盖元素表来源的字段，不动 RvtIO / 原生记录 / 系统分类注入的值。
+
+用法：
+    from fix_units import patch_glb
+    patch_glb("out/model.glb", "out/elements.csv")
+"""
+
+# 作者：刘志海 · lzh11233@163.com
+import json
+import os
+import struct
+import sys
+
+from inject_props import display_value
+from zh_fields import translate_key
+
+
+def patch_glb(glb_path, csv_path):
+    if not os.path.isfile(glb_path) or not os.path.isfile(csv_path):
+        return 0
+    # 直接读 CSV（元素表第一列 ElementId，其余列与值）
+    import csv
+    rows = {}
+    with open(csv_path, encoding="utf-8-sig", newline="") as fh:
+        for row in csv.DictReader(fh):
+            eid = row.get("ElementId")
+            if eid:
+                rows[str(eid)] = row
+    if not rows:
+        return 0
+
+    with open(glb_path, "rb") as fh:
+        head = fh.read(12)
+        chunks = []
+        while True:
+            hdr = fh.read(8)
+            if len(hdr) < 8:
+                break
+            ln, ct = struct.unpack("<II", hdr)
+            chunks.append([ct, fh.read(ln)])
+    ver = struct.unpack("<I", head[4:8])[0]
+    hit = 0
+    for ch in chunks:
+        if ch[0] != 0x4E4F534A:
+            continue
+        doc = json.loads(ch[1].decode("utf-8").rstrip(" \x00"))
+        for node in doc.get("nodes", []):
+            ex = node.get("extras") or {}
+            eid = str(ex.get("element_id") or "")
+            raw = rows.get(eid)
+            if not raw:
+                continue
+            rp = ex.get("revit_properties") or {}
+            zh = ex.get("revit_properties_zh") or {}
+            grouped = ex.get("revit_properties_grouped") or {}
+            changed = False
+            for k, v in raw.items():
+                if not v or k == "ElementId":
+                    continue
+                nv = display_value(k, v)
+                nk = translate_key(k)
+                if rp.get(k) != nv:
+                    rp[k] = nv
+                    changed = True
+                if zh.get(nk) != nv:
+                    zh[nk] = nv
+                    changed = True
+                for fields in grouped.values():
+                    if isinstance(fields, dict) and nk in fields and fields[nk] != nv:
+                        fields[nk] = nv
+                        changed = True
+            # 机械组「系统分类」置顶
+            mech = grouped.get("机械")
+            if isinstance(mech, dict) and mech:
+                order = ("系统分类", "系统名称", "系统类型", "系统缩写")
+                ordered = {}
+                for k in order:
+                    if k in mech:
+                        ordered[k] = mech[k]
+                for k, v in mech.items():
+                    if k not in order:
+                        ordered[k] = v
+                if list(mech.keys()) != list(ordered.keys()):
+                    grouped["机械"] = ordered
+                    changed = True
+            if changed:
+                ex["revit_properties"] = rp
+                ex["revit_properties_zh"] = zh
+                ex["revit_properties_grouped"] = grouped
+                node["extras"] = ex
+                hit += 1
+        ch[1] = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ch[1] += b" " * ((4 - len(ch[1]) % 4) % 4)
+        break
+    out = bytearray(b"glTF" + struct.pack("<II", ver, 12 + sum(8 + len(c[1]) for c in chunks)))
+    for ct, pl in chunks:
+        out += struct.pack("<II", len(pl), ct) + pl
+    with open(glb_path, "wb") as fh:
+        fh.write(out)
+    return hit
+
+
+if __name__ == "__main__":
+    outdir = sys.argv[1] if len(sys.argv) > 1 else "."
+    glb = next((os.path.join(outdir, f) for f in sorted(os.listdir(outdir))
+                if f.lower().endswith(".glb")), None)
+    if glb:
+        print("patched nodes:", patch_glb(glb, os.path.join(outdir, "elements.csv")))

@@ -1,0 +1,107 @@
+<!-- BIM_GO · 作者：刘志海 · lzh11233@163.com -->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BIM_GO · 三维模型工作台</title>
+<link rel="stylesheet" href="../preview/css/glass.css" />
+<style>
+  body{ display:flex; flex-direction:column; overflow:hidden; }
+  header{
+    height:60px; flex:0 0 60px; display:flex; align-items:center; gap:16px;
+    padding:0 22px; z-index:40; position:relative;
+    background:var(--glass-bg-strong);
+    backdrop-filter:var(--blur); -webkit-backdrop-filter:var(--blur);
+    border-bottom:1px solid var(--glass-border);
+  }
+  header::after{content:""; position:absolute; left:0; right:0; bottom:-1px; height:1px;
+    background:linear-gradient(90deg,transparent,rgba(79,209,255,.5),transparent);}
+  .logo{font-weight:700; font-size:18px; letter-spacing:.5px; white-space:nowrap}
+  .logo .dot{color:var(--accent); text-shadow:0 0 14px var(--accent-glow)}
+  .logo .sub{font-size:10px; color:var(--text-faint); font-weight:400; margin-left:4px}
+  .tabs{display:flex; align-self:stretch; margin-left:20px; gap:6px; align-items:center}
+  .tab{
+    padding:8px 22px; border:1px solid transparent; border-radius:9px; background:transparent;
+    color:var(--text-dim); font:500 13px/1 var(--font); cursor:pointer; transition:.18s;
+  }
+  .tab:hover{color:var(--text); background:rgba(255,255,255,.05)}
+  .tab.active{color:#04121f; font-weight:700;
+    background:linear-gradient(135deg,var(--accent),var(--accent-2));
+    box-shadow:0 4px 18px rgba(79,209,255,.35);}
+  .spacer{flex:1}
+  .hint{color:var(--text-faint); font-size:12px; white-space:nowrap}
+  .top-btn{ padding:7px 14px; border:1px solid var(--glass-border-hi); border-radius:8px; cursor:pointer;
+    font:500 12.5px/1 var(--font); color:#04121f; white-space:nowrap;
+    background:linear-gradient(135deg,var(--accent),var(--accent-2));
+    box-shadow:0 3px 14px rgba(79,209,255,.25); transition:.18s; }
+  .top-btn:hover{ filter:brightness(1.08); transform:translateY(-1px); }
+  .top-btn.ghost{ background:rgba(255,255,255,.05); color:var(--text); border-color:var(--glass-border); box-shadow:none; }
+  .top-btn.ghost:hover{ background:rgba(255,255,255,.1); border-color:var(--glass-border-hi); }
+  #topFileName{ color:var(--text-dim); font:12px/1 var(--mono); max-width:22vw; overflow:hidden;
+    text-overflow:ellipsis; white-space:nowrap; }
+  .pill{font-size:11px; padding:4px 11px; border:1px solid var(--glass-border-hi); border-radius:999px;
+    color:var(--accent); background:rgba(79,209,255,.08)}
+  main{flex:1; position:relative; min-height:0}
+  iframe{position:absolute; inset:0; width:100%; height:100%; border:0; display:none; background:transparent}
+  iframe.active{display:block}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">BIM<span class="dot">·</span>GO <span class="sub">DIGITAL TWIN</span></div>
+  <div class="tabs">
+    <button class="tab active" data-tab="preview">GLB 预览</button>
+    <button class="tab" data-tab="convert">转码</button>
+  </div>
+  <div class="spacer"></div>
+  <button class="top-btn" id="topOpen">打开模型</button>
+  <button class="top-btn ghost" id="topOpenDir">打开文件夹</button>
+  <span id="topFileName">未加载文件</span>
+  <span class="pill">本地离线</span>
+</header>
+<main>
+  <iframe id="previewFrame" class="active" src="preview/index.html" title="GLB 预览"></iframe>
+  <iframe id="convertFrame" src="convert.html" title="RVT 转码"></iframe>
+</main>
+<script>
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
+  var previewFrame = document.getElementById('previewFrame');
+  var convertFrame = document.getElementById('convertFrame');
+
+  function activate(name){
+    tabs.forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-tab') === name); });
+    previewFrame.classList.toggle('active', name === 'preview');
+    convertFrame.classList.toggle('active', name === 'convert');
+  }
+  tabs.forEach(function(b){
+    b.addEventListener('click', function(){ activate(b.getAttribute('data-tab')); });
+  });
+
+  // 顶栏"打开模型/文件夹"转发给预览 iframe（file input 只能在 iframe 内触发）
+  function sendToPreview(msg){
+    try{ previewFrame.contentWindow.postMessage(msg, '*'); }catch(err){ console.warn('BIM_GO:', err); }
+  }
+  var topOpen = document.getElementById('topOpen');
+  var topOpenDir = document.getElementById('topOpenDir');
+  if (topOpen) topOpen.addEventListener('click', function(){ activate('preview'); sendToPreview({type:'BIM_GO_OPEN', dir:false}); });
+  if (topOpenDir) topOpenDir.addEventListener('click', function(){ activate('preview'); sendToPreview({type:'BIM_GO_OPEN', dir:true}); });
+
+  // 接收 iframe 消息：文件名回传、转码完成加载
+  window.addEventListener('message', function(e){
+    var d = e.data;
+    if (!d) return;
+    if (d.type === 'BIM_GO_FILENAME'){
+      var el = document.getElementById('topFileName');
+      if (el) el.textContent = d.file || '未加载文件';
+      return;
+    }
+    if (d.type !== 'BIM_GO_PREVIEW') return;
+    activate('preview');
+    sendToPreview({type:'BIM_GO_LOAD', job:d.job, file:d.file});
+  });
+})();
+</script>
+</body>
+</html>

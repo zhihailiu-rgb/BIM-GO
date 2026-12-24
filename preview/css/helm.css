@@ -1,0 +1,170 @@
+/* BIM_GO · 作者：刘志海 · lzh11233@163.com */
+/* BIM_GO · 底部控制台（v3.28.0 一体化胶囊坞）
+ * 几何统计与实时遥测直接嵌在中央交互条两侧，同一条细长圆角胶囊，
+ * 无独立卡片、无斜切翼片；保留全部控件 ID 与 data-fly，功能逻辑不变。
+ */
+
+/* ===== 界面边缘：精密工业刻度尺纹理 ===== */
+.edge-ruler { position: absolute; z-index: 14; pointer-events: none; opacity: .5; }
+.edge-ruler.top {
+  top: 0; left: 0; right: 0; height: 9px;
+  background: repeating-linear-gradient(90deg,
+    rgba(150,190,255,.55) 0 1px, transparent 1px 10px);
+  -webkit-mask-image: linear-gradient(180deg, #000 0 60%, transparent 100%);
+          mask-image: linear-gradient(180deg, #000 0 60%, transparent 100%);
+}
+.edge-ruler.bottom {
+  bottom: 0; left: 0; right: 0; height: 9px;
+  background: repeating-linear-gradient(90deg,
+    rgba(150,190,255,.55) 0 1px, transparent 1px 10px);
+  -webkit-mask-image: linear-gradient(0deg, #000 0 60%, transparent 100%);
+          mask-image: linear-gradient(0deg, #000 0 60%, transparent 100%);
+}
+.edge-ruler.left, .edge-ruler.right {
+  top: 0; bottom: 0; width: 9px;
+  background: repeating-linear-gradient(180deg,
+    rgba(150,190,255,.55) 0 1px, transparent 1px 10px);
+}
+.edge-ruler.left {
+  left: 0; -webkit-mask-image: linear-gradient(90deg, #000 0 60%, transparent 100%);
+          mask-image: linear-gradient(90deg, #000 0 60%, transparent 100%);
+}
+.edge-ruler.right {
+  right: 0; -webkit-mask-image: linear-gradient(270deg, #000 0 60%, transparent 100%);
+          mask-image: linear-gradient(270deg, #000 0 60%, transparent 100%);
+}
+/* 四角定位标记 */
+.edge-corner { position: absolute; width: 22px; height: 22px; z-index: 15; pointer-events: none;
+  border-color: rgba(120,200,255,.5); border-style: solid; }
+.edge-corner.tl { top: 8px; left: 8px; border-width: 1px 0 0 1px; }
+.edge-corner.tr { top: 8px; right: 8px; border-width: 1px 1px 0 0; }
+.edge-corner.bl { bottom: 8px; left: 8px; border-width: 0 0 1px 1px; }
+.edge-corner.br { bottom: 8px; right: 8px; border-width: 0 1px 1px 0; }
+
+/* ===== 一体化胶囊坞 ===== */
+#dock {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 74px;
+  z-index: 25; pointer-events: none;
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.dock-bar {
+  display: flex; align-items: center; gap: 0; height: 52px;
+  margin-bottom: 12px; padding: 0 4px;
+  border-radius: 12px; pointer-events: auto;
+  background: linear-gradient(180deg, rgba(34,44,60,.92), rgba(18,25,36,.96));
+  border: 1px solid rgba(150,190,255,.22);
+  box-shadow: 0 10px 30px rgba(0,0,0,.55), 0 1px 0 rgba(255,255,255,.08) inset;
+  backdrop-filter: blur(16px) saturate(150%); -webkit-backdrop-filter: blur(16px) saturate(150%);
+}
+/* 两端折叠箭头 */
+.dock-arrow {
+  width: 22px; height: 40px; flex: none; padding: 0; border: 0; background: transparent;
+  color: var(--text-faint); font: 16px/1 var(--mono); cursor: pointer; opacity: .75;
+}
+.dock-arrow:hover { color: var(--accent); opacity: 1; }
+.dock-arrow.collapsed { opacity: .35; }
+
+/* 左/右信息段：直接嵌在胶囊内 */
+.dock-stat { flex: none; display: flex; flex-direction: column; justify-content: center; position: relative; }
+.dock-stat.left  { width: 300px; padding: 0 14px 0 8px; }
+.dock-stat.right { width: 238px; padding: 0 10px 0 14px; }
+.dock-stat.collapsed { display: none; }
+.stat-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.stat-row + .stat-row { margin-top: 3px; }
+.stat-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.stat-item .si { font-style: normal; font-size: 10px; color: rgba(140,185,235,.6); }
+.stat-item .k { font: 8px/1 var(--mono); letter-spacing: .2px; color: var(--text-faint); }
+.stat-item .v { font: 600 11px/1 var(--mono); color: #d8e8f8; }
+.stat-item .v.accent { color: var(--accent); text-shadow: 0 0 8px var(--accent-glow); }
+.stat-item .u { font: 8px/1 var(--mono); color: var(--text-faint); }
+/* 悬停左段显示完整 8 项（VERTICES/MESHES/ANIMS/状态） */
+.stat-more {
+  position: absolute; left: 6px; bottom: calc(100% + 14px); z-index: 40;
+  display: none; flex-direction: column; gap: 3px; padding: 8px 11px;
+  border-radius: 8px; white-space: nowrap;
+  background: var(--glass-bg-strong); border: 1px solid var(--glass-border-hi);
+  box-shadow: 0 8px 24px rgba(0,0,0,.5);
+  font: 9px/1.3 var(--mono); color: var(--text-dim);
+}
+.stat-more b { color: var(--accent); font-weight: 600; }
+.dock-stat.left:hover .stat-more { display: flex; }
+
+/* 竖分隔线 */
+.dock-vsep { width: 1px; height: 30px; flex: none; margin: 0 12px;
+  background: linear-gradient(180deg, transparent, rgba(150,190,255,.3), transparent); }
+.helm-vsep { width: 1px; height: 24px; flex: none; margin: 0 4px;
+  background: linear-gradient(180deg, transparent, rgba(150,190,255,.3), transparent); }
+
+/* 中央工具条：不带独立背景，与胶囊同一体 */
+.helm-toolbar { display: flex; align-items: center; gap: 8px; height: 52px; flex: none; }
+.helm-brand { display: flex; align-items: center; gap: 4px; }
+.helm-wordmark { height: 18px; width: auto; display: block;
+  filter: brightness(1.8) saturate(.95) drop-shadow(0 0 6px rgba(79,209,255,.35)); }
+.brand-dot { width: 6px; height: 6px; border-radius: 50%; background: #3ee08a;
+  box-shadow: 0 0 8px #3ee08a; }
+.tool-row { display: flex; align-items: center; gap: 7px; }
+.tool {
+  width: 34px; height: 34px; flex: none; border-radius: 50%; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 13px; color: #cfe6ff; cursor: pointer; position: relative;
+  background: radial-gradient(circle at 35% 30%, #2c3c56 0%, #131c2c 72%);
+  border: 1px solid rgba(150,195,255,.32);
+  box-shadow: 0 2px 8px rgba(0,0,0,.45), 0 1px 0 rgba(255,255,255,.10) inset;
+  transition: .18s;
+}
+.tool:hover, .tool.active {
+  color: #fff; border-color: var(--accent);
+  background: radial-gradient(circle at 35% 30%, #1b6f92 0%, #0d3b52 72%);
+  box-shadow: 0 0 14px var(--accent-glow), 0 0 0 3px rgba(79,209,255,.16) inset;
+  transform: translateY(-1px);
+}
+.tool .tip {
+  position: absolute; left: 50%; bottom: calc(100% + 9px); transform: translateX(-50%);
+  white-space: nowrap; font-size: 10.5px; padding: 4px 8px; border-radius: 5px;
+  background: var(--glass-bg-strong); border: 1px solid var(--glass-border-hi);
+  color: var(--text); opacity: 0; pointer-events: none; transition: opacity .15s; }
+.tool:hover .tip { opacity: 1; }
+
+/* 遥测波形 */
+.ins-chart { display: block; width: 100%; height: 22px; margin-top: 3px; }
+.ins-chart .grid { stroke: rgba(150,190,255,.12); stroke-width: 1; }
+.ins-chart .area { fill: rgba(79,209,255,.16); }
+.ins-chart .line { fill: none; stroke: var(--accent); stroke-width: 2;
+  filter: drop-shadow(0 0 3px var(--accent)); }
+
+/* v3.26.0：性能/画质切换（低调小按钮，嵌在 FPS 旁） */
+.perf-btn { pointer-events: auto; cursor: pointer; font: 600 8px/1 var(--mono); letter-spacing: .3px;
+  padding: 2px 5px; border: 1px solid rgba(150,190,255,.3); border-radius: 4px;
+  background: rgba(40,62,88,.7); color: var(--text-faint); transition: all .15s; }
+.perf-btn:hover { border-color: var(--accent); color: var(--accent); }
+.perf-btn.on { color: var(--accent); border-color: var(--accent); background: rgba(79,209,255,.18); }
+
+.dock-sep { display: none; }
+
+/* 浮层位置 */
+.flyout { bottom: 100px; }
+
+@media (max-width: 1400px) {
+  .dock-stat.left { width: 252px; }
+  .dock-stat.right { width: 190px; }
+  .dock-vsep { margin: 0 9px; }
+}
+@media (max-width: 1100px) {
+  .dock-stat.left { width: 220px; padding: 0 8px; }
+  .dock-stat.right { width: 160px; padding: 0 8px; }
+  .stat-item .k { font-size: 7px; }
+  .stat-item .v { font-size: 10px; }
+  .dock-vsep { margin: 0 6px; }
+  .tool { width: 30px; height: 30px; font-size: 12px; }
+  .tool-row { gap: 5px; }
+}
+@media (max-width: 900px) {
+  .dock-stat, .dock-vsep, .dock-arrow { display: none; }
+  .dock-bar { margin-bottom: 10px; }
+}
+@media (max-width: 720px) {
+  .helm-toolbar { gap: 4px; }
+  .tool-row { gap: 4px; }
+  .tool { width: 28px; height: 28px; font-size: 11px; }
+  .helm-brand, .helm-vsep { display: none; }
+}

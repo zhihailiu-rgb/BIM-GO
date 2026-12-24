@@ -1,0 +1,2610 @@
+﻿RVT → GLB 离线转换器　更新日志
+================================================================
+
+维护约定
+  1. 每次改动代码或文档，都在本文件「最新在上」追加一条记录，
+     写清版本号、日期、改了什么、动了哪些文件、为什么改。
+  2. 旧条目只增不删，需要更正时另写一条说明，不改历史。
+  3. 版本号规则：功能或行为变化 +0.1，缺陷修复 +0.0.1。
+
+
+v3.29.0　2026-12-24
+----------------------------------------------------------------
+类型：修复（统一单位口径：面积/长度/车位族参数错值 + 机械组系统分类置顶）
+背景：B4-给排水(1).glb 中 element_2591125 面积显示 1.254 m²（Revit 13.5 m²）、
+      element_3410807 车位长/车位宽错值、element_3688049 尺寸标注数值核对；
+      并要求机械组「系统分类」排第一。
+根因（统一于 display_value）：
+  1) elements.csv 的列名已显式带公制单位 (m)/(m²)/(m³)，但 v3.5.8 起
+     display_value 把 (m) 当英尺乘 304.8、把 (m²) 当 ft² 乘 0.092903，
+     导致面积 13.5→1.254 m²、墙长 2500→762 mm、墙宽 200→61 mm、
+     墙高 5000→1524 mm 等全模型公制列系统性错值；
+  2) 车位长/车位宽/带宽等族参数为 Revit 内部英尺值，却未被 LENGTH_HINTS
+     覆盖，原样显示为 16.994750656 等裸英尺数字。
+改动到文件：
+  - bin/inject_props.py：display_value 改为「列名显式单位优先」——
+    (m²)/(m³) 不再换算，(m) 乘 1000 转 mm，无单位的长度族参数乘 304.8；
+    扩充 LENGTH_HINTS（车位长/车位宽/车尾宽/带宽/车位线厚/车位线宽等）；
+    AREA_KEYS 收窄为无单位 JSONL 源字段，避免二次换算。
+  - bin/zh_fields.py：translate_glb_fields 同步把机械组「系统分类」置顶
+    （后续 系统名称/系统类型/系统缩写）。
+  - bin/fix_units.py（新增）：直接从 elements.csv 按统一口径重算已有 GLB
+    的 revit_properties / revit_properties_zh / revit_properties_grouped，
+    不动 RvtIO/原生记录注入值，旧缓存无需重转 RVT 即可修复。
+  - server.py：接入 apply_fix_units（转码/缓存命中/FBX 修补三链路），
+    缓存键升 props v3.29 使旧缓存自动失效。
+验证（B4 就地热修复 3760 节点）：
+  - 2591125：面积 13.5 m²、长度 2500.0 mm、宽度 200.0 mm、高度 5000.0 mm
+    （与 Revit 一致）；
+  - 3410807：车位长 5180.0 mm、车位宽 2280.0 mm、带宽 600.0 mm、
+    车位线厚 2.0 mm、车位线宽 120.0 mm；
+  - 3688049：外径 60.3 / 内径 52.5 / 尺寸 50.0 mm；「系统分类」已在机械组
+    首位。长度 18140.4 mm 来自原生 GLine 解析，与 Revit 显示 18300.0 差
+    159.6 mm（该模型 RvtIO full 未产出 CURVE_ELEM_LENGTH；重转且 full
+    成功时以 CURVE_ELEM_LENGTH 为准，rvtio_apply 优先于 native_apply）。
+  - 全部 3 个现存缓存 GLB 已就地修复。
+
+v3.28.3　2026-12-24
+----------------------------------------------------------------
+类型：改进（公开发布版：移除公司署名与页面技术支持水印）
+改动：按用户要求，从 23 个源码/页面/文档文件中移除公司名称署名与
+      页面「技术支持」水印，保留作者 刘志海 · lzh11233@163.com：
+      - bin/inject_props.py：AUTHOR_ORG 置空，stamp_author 清除
+        asset.extras.organization，generator 不再追加公司名；
+      - preview/js/app.js：截图水印移除，导出 GLB 的 generator/extras
+        仅写作者与邮箱；
+      - preview/index.html：删除 #wmTip 水印元素与头部技术支持注释；
+      - 其余源码头注释、README、bat、更新日志同步清理。
+      语法与 JS 检查全部通过。
+修正：批量清理时误把注释行与其后首行 import/setlocal 粘连（共 12 处），
+      已全部拆回独立行；全模块 import 与服务启动验证通过。
+
+v3.28.2　2026-12-24
+----------------------------------------------------------------
+类型：修复（减面模块按 mesh 去重 + 不增大文件守卫）
+背景：车库教学楼机电.rvt（110 MB）转 GLB 283.1 MiB，且 balanced 减面
+      把三角面从 944 万降到 589 万（-37.6%）却让文件从 274.8 MiB
+      涨到 283.1 MiB（+3%）。根因是引擎已对相同实例共享 mesh，
+      optimize_glb 按 node 遍历导致同一 mesh 被反复简化并反复追加
+      accessor，同时统计把共享几何按节点重复累加。
+改动：bin/optimize_glb.py
+  - 按 mesh 索引去重（processed_meshes），同一几何只简化一次；
+  - 重建后若 total >= size_before 则保留原文件不写回，杜绝"减面反而变大"。
+验证：283.1 MiB 模型上 balanced 从"反向增大 3%"变为 268.9 MiB
+      （-5%），ultra 可到 244.8 MiB（-13.6%）；aggressive 271.3 MiB。
+      说明：GLB 远大于 RVT 的主体是参数化族实例展开为三角网格的固有
+      膨胀（本模型 13,866 构件 / 589 万三角 / 63 MiB 属性 JSON），
+      选 preserve 或 balanced 保留属性完整性最稳妥。
+
+v3.28.1　2026-12-24
+----------------------------------------------------------------
+类型：修复（底部左侧统计标签改为中文）
+改动：preview/index.html 左段 TRIS/ELEMENTS/SIZE/MAT/TEX 改为
+      三角面/构件/大小/材质/贴图，悬停完整项 VERTICES/MESHES/ANIMS
+      改为 顶点/网格/动画；preview/css/helm.css 中文标签字距微调。
+      所有控件 ID 与数值更新逻辑不变。静态文件实时生效。
+
+v3.28.0　2026-12-24
+----------------------------------------------------------------
+类型：改进（按用户参考图重做底部控制台：一体化胶囊坞）
+背景：v3.27.0「能量翼桥」（斜切翼片+发光导轨）用户反馈整体效果不好，
+      给出参考图——要求细长一体化圆角胶囊，统计与遥测直接嵌在中央
+      交互条两侧，不要独立卡片/斜切翼片。
+改动到文件：
+  - preview/index.html：#dock 改 .dock-bar 单条胶囊结构，左段嵌
+    TRIS/ELEMENTS/SIZE/MAT/TEX 两行四指标（悬停显示 VERTICES/MESHES/
+    ANIMS/状态），中央 BIM·GO + 绿点 + 8 圆钮，右段嵌 FPS/FRAME +
+    波形 + 性能按钮；两端 ‹ › 折叠箭头；保留全部控件 ID 与 data-fly。
+  - preview/css/helm.css：细长圆角胶囊（52px 高 / 12px 圆角 / 细描边），
+    左右竖分隔线，删除斜切翼片/扫描线/发光导轨；补齐响应式断点。
+  - preview/js/app.js：绑定两端箭头折叠/展开左右信息段；v3.26.0 性能
+    模式按钮保留（FPS 旁低调小按钮）。
+验证：浏览器实测 1307px 视口与参考图一致，FPS 60 / FRAME 16.6 ms，
+      8 项统计 ID 均正常更新，node --check 通过；静态文件实时生效。
+
+v3.27.0　2026-12-24
+----------------------------------------------------------------
+类型：改进（底部几何统计与实时遥测改「能量翼桥」非矩形呈现）
+背景：用户希望几何统计区与实时遥测区不再以矩形卡片呈现，而是融合到
+      中央底部交互区两侧，更具未来科技感。
+改动到文件：
+  - preview/index.html：底部 #dock 改为 .dock-bridge 三段一体结构，
+    左翼 GEOMETRY（8 项统计）+ 中央六边形工具条 + 右翼 TELEMETRY
+    （FPS/FRAME/波形/性能切换）；保留 insVerts/insTris/insObjs/insElems/
+    insSize/insMats/insTexs/insAnims/insState/fpsVal/frameVal/fpsLine/
+    fpsArea/perfToggle 全部 ID 与 data-fly，JS 逻辑零改动。
+  - preview/css/helm.css：移除左右 .helm-instrument 矩形框（border/
+    border-radius/独立卡片背景），改 clip-path 斜切翼片 + 外端上扬 +
+    顶部斜切光轨 + 外端能量刻度 + 贯穿全桥底部发光导轨 + 细扫描线；
+    中央工具条改六边形能量核心；几何统计为 4×2 发光数据轨，遥测为
+    大号 FPS 读数 + 能量波形；补齐 1400/1100/900/720 响应式断点。
+验证：浏览器实测 1307px 视口，左右翼片与中央工具条无缝融合，
+      几何 8 项读数与 FPS 波形完整显示，FPS 61（v3.26.0 性能模式）；
+      静态文件实时生效，无需重启服务。
+
+v3.26.0　2026-12-23
+----------------------------------------------------------------
+类型：改进（预览帧率优化，大模型自动性能模式）
+背景：用户反馈 B4-给排水(1).glb 预览帧率从之前的较高水平掉到 20 多 FPS。
+排查：对比几何 1,122,074 三角 / 3760 网格 / 43 材质 / balanced 减面，
+      与上午同模型完全一致；属性 JSON 从 8.98MB 增至 10.36MB 属一次性
+      解析，不影响逐帧渲染。真正瓶颈在预览渲染器：
+      1) onModelLoaded 对全部 3760 个 mesh 设 castShadow/receiveShadow=true，
+         每帧要跑「主渲染 + 2048² PCFSoftShadowMap 阴影」两趟共 224 万三角；
+      2) shadowMap.autoUpdate 默认 true，静态建筑模型每帧重算阴影贴图；
+      3) antialias + setPixelRatio(min(dpr,2))，高 DPI 屏像素填充翻 4 倍。
+改动到文件：
+  - preview/js/app.js：renderer.shadowMap.autoUpdate=false 改为静态缓存，
+    在加载/颜色模式/可见性/剖切/分解/透明/线框/灯光等变更点调用
+    invalidateShadows() 按需重烘焙；新增 setPerfMode()（关阴影 + 锁 1×
+    像素比）；超过 60 万三角的模型加载自动进入性能模式；连续 3 次采样
+    平均 FPS < 28 时自动降级；仪表台「性能/画质」一键切换。
+  - preview/index.html：右仪表台增加 #perfToggle 按钮。
+  - preview/css/helm.css：.perf-btn 样式。
+验证：JS 语法 node --check 通过；静态文件实时生效，无需重启服务。
+说明：性能模式仅影响预览流畅度，不改变 GLB 内的属性/几何/着色数据；
+      切回「画质」即可恢复原实时阴影与高像素渲染。
+
+v3.25.0　2026-12-23
+----------------------------------------------------------------
+类型：功能（原生对象记录离线兜底，补齐 B4 管道外径/内径/尺寸/长度/高程/对正）
+背景：B4-给排水(1).rvt 的 RvtIO --full-json 与 DDC 参数行均缺失时，
+      element_3688049 的外径/内径/尺寸/长度/顶部中间底部高程/水平垂直对正
+      仍无法从参数表恢复，但 properties.jsonl 的原生对象记录里完整保存了这些值。
+根因：DDC 引擎的 properties.jsonl 保存了 RbsPipeCurve / PipeDomainDesignPropertyManager /
+      GLine 等原生对象数值（单位 ft），只是没有映射成 Revit 属性面板字段。
+改动到文件：
+  - bin/native_props.py（新增）：离线扫描 properties.jsonl，按原生对象记录还原
+    RbsPipeCurve（尺寸/直径/起终点中间高程/水平垂直对正/参照标高）、
+    PipeDomainDesignPropertyManager（外径/内径/速度/压降/摩擦/流量等）、
+    GLine（长度=GCurve.m_endParams 差值）、水平管段顶/底高程=中间高程±外径/2；
+    仅补 GLB 缺失字段，参照标高沿用节点已有标高地名。
+  - server.py：接入原生兜底（转码/缓存命中/FBX 修补三链路），缓存键升 props v3.25。
+验证：element_3688049 与 Revit 属性面板逐项一致——外径 60.3 / 内径 52.5 /
+      尺寸 50.0 / 长度 18140.4 mm，顶部 4230.2 / 中间 4200.0 / 底部 4169.8 mm，
+      水平对正=中心 / 垂直对正=中 / 参照标高=B4；element_3690393 介质温度
+      50.0 °C、系统分类=湿式消防系统。三通道（RvtIO 全量 + 原生记录 +
+      系统分类枚举）全部离线，不依赖 Revit 打开模型。
+说明：损失方法（RBS_PIPE_TYPE_FITTING_LOSS_METHOD_PARAM）在 RVT 中未被
+      RvtIO/DDC 校验通过，需 Revit MCP 在线时由全量参数通道补齐。
+
+v3.24.0　2026-12-23
+----------------------------------------------------------------
+类型：功能（彻底消除「机械/约束/尺寸标注/系统分类」等属性逐模型丢失）
+背景：B4-给排水(1).glb 中 element_3690393 的「系统分类=湿式消防系统」
+      与「介质温度=50.00 °C」、element_3688049 的机械/约束/尺寸标注
+      多项字段（外径/内径/尺寸/长度/高程/水平垂直对正/损失方法等）未展示。
+根因（三条链路同时断裂）：
+  1) RvtIO --full-json 在 B4 模型上未完整产出，而 extract_props 丢弃
+     stderr/退出码并静默继续；旧 parse_full 又只认手写 40 个 BuiltInParameter
+     ID，未利用 full.json 的 ParameterDefinitions 字典，任何未列举参数即丢失。
+  2) 系统分类此前只靠 Revit MCP 8080（需打开对应 RVT 并启动插件），
+     B4 转码时无对应缓存，故机械组整列缺失。
+  3) Revit 内部温度以开尔文保存（323.15），注入层无温度换算，前端显示
+     323.15 而非 50.00 °C；水平/垂直对正以枚举数字 0/1/2 保存未翻译。
+改动到文件：
+  - bin/rvtio_props.py：parse_full 改为基于 ParameterDefinitions 全量遍历所有
+    内置参数（英文名→中文字段名→Revit 原生分组→精确单位换算/枚举翻译），
+    不再依赖手写 ID 白名单；parse_compact 全量分组与中文化；merge_props
+    按内置参数分组优先去重；extract_props 记录诊断并在 full 不完整时自动
+    带 --raise-limits --allow-partial 重试；apply_props 支持已知单位/枚举
+    错误纠正（缓存重放自愈）。
+  - bin/zh_fields.py：补 90+ 条 BuiltInParameter 英文名→Revit 中文面板名映射。
+  - bin/inject_props.py：display_value 增加 K→°C 温度换算与水平/垂直对正
+    枚举中文化；_UNIT_SUFFIX_RE 兼容 °C 幂等。
+  - bin/system_classification.py（新增）：从 properties.jsonl 的
+    RbsSystemType.m_basicSystemType 枚举离线还原「系统分类」（1送风/2回风/
+    3排风/7循环供水/8循环回水/16卫生设备/17通气管/19家用热水/20家用冷水/
+    22其他/23湿式消防系统/24干式消防系统/25预作用消防系统/26其他消防系统），
+    经 11 个真实 RVT 与 Revit API 导出交叉验证，不依赖 Revit 打开模型。
+  - bin/revit_api_props.py：apply_to_glb 同步写 grouped/zh/mep_system_classification。
+  - server.py：接入离线系统分类（转码/缓存命中/FBX 修补三条链路），
+    缓存键升 props v3.24 使旧缓存自动失效。
+验证：
+  - 入口大厅机电模型 RvtIO 全量提取：14762 构件，管道 4767893 覆盖
+    约束(水平对正=中心/垂直对正=中/参考标高/起点端点中间高程/顶部底部高程/
+    坡度)、尺寸标注(外径114/内径105/尺寸100/长度14693.6)、机械(系统名称/
+    系统类型/系统缩写/管段/管道类型/规格类型/材质/粗糙度/管内底标高/剖面/面积)、
+    机械-流量(压降/摩擦/速度/流量等) 全字段。
+  - B4 目标构件复验：3690393 介质温度 50.0 °C、系统分类=湿式消防系统；
+    3688049 系统分类=循环供水（与 Revit 属性面板逐项一致）。
+  - 离线系统分类扫描 790MB properties.jsonl 仅 3.1s，注入 386 节点。
+  - 缓存键升版后旧缓存不再命中，新转码即全量注入。
+
+v3.23.0　2026-12-23
+----------------------------------------------------------------
+类型：功能（rvt-rs v0.30.0 兜底引擎，解决超大 RVT 转换失败）
+背景：南京路1号-地上-会所层-12.10.rvt（244MB / Revit 2020）转码报
+      「转换失败（退出码 1）」，日志 `Conversion failed: scalar count/depth budget`。
+根因：DDC RVTconverter.exe 基于 rvt-rs 2.0.2（commit 905d50d），对该模型 3492 个
+      分页 gzip 成员校验失败（含核心 /Formats/Latest），格式定义解析触发标量预算。
+      实测同源码最新 rvt-rs v0.30.0 可完整解析（3835 类 / 11079 字段 / 0 未读流）。
+改动到文件：
+  - bin/rvt_fallback.py（新增）：调用 rvt-rs v0.30.0 的 rvt-gltf.exe（--large-model）
+    与 rvt-ifc.exe；从 v0.30.0 节点名「族:类型:ElementId」末尾提取 ElementId 写入
+    extras.element_id，供 BIM_GO 现有注入链路复用。
+  - server.py：DDC 失败（退出码 1 或 scalar count/depth budget）时自动回退兜底引擎，
+    随后照常走 RvtIO / Revit API / 中文化 / 作者署名 / 减面链路。
+  - bin/zh_fields.py：补 MagiCAD 自定义参数中文映射（Opening*/MC_* /magi_owner）。
+验证：
+  - 南京路会所层完整转码成功：53.2 MB GLB，21215 构件，108.2 MB IFC，端到端 634.6s。
+  - 21215 节点全部带 element_id；分组覆盖 机械 19458 / 尺寸标注 18480 /
+    约束 10151 / 机械-流量 8351 / 文字 2042；字段名全中文。
+  - 环境：D:/WorkBuddy/.rvt-rs-v030/（v0.30.0 Windows 官方包，可选，缺失时自动跳过）。
+说明：兜底引擎仅在 DDC 失败时启用，不影响既有模型链路；服务器未装该包时自动降级。
+
+v3.22.2　2026-12-23
+----------------------------------------------------------------
+类型：修复（bat 启动脚本中文乱码）
+背景：用户截图显示启动 BIM_GO.bat 时 cmd 报「'错總echo' 不是内部或外部命令」，
+      中文注释显示乱码。
+根因：两个 bat 文件为 UTF-8 with BOM，Windows cmd 默认代码页 GBK(936)，
+      把 UTF-8 中文按 GBK 解读成乱码，且乱码字节吞掉后续 echo 行导致命令拆断。
+修复：启动BIM_GO.bat、服务器启动.bat 去掉 UTF-8 BOM，并在第 2 行
+      （@echo off 之后、中文注释之前）加 chcp 65001 >nul 切换 UTF-8 代码页。
+验证：两文件均为 UTF-8 无 BOM，chcp 位于中文注释前；作者署名保留。
+      已同步服务器。
+
+v3.22.1　2026-12-23
+----------------------------------------------------------------
+类型：修复（系统分类枚举中文映射）
+背景：用户指出 element_3327772 机械组「系统分类」应为「家用冷水」，此前显示为「给水」。
+根因：bin/revit_api_props.py 的 CLASS_CN 把 MEPSystemClassification.DomesticColdWater
+      错映射为「给水」（与系统类型名混淆），DomesticHotWater 错映射为「热水给水」。
+修复：DomesticColdWater→家用冷水、DomesticHotWater→家用热水（Revit 中文版系统分类枚举）。
+      同步修正全局缓存中的旧值，并通过 MCP 现场导出写入学校内小市政的全局缓存
+      （按 RVT SHA256 索引），热修复当前 GLB 292 个节点。
+验证：element_3327772 机械组 = 系统名称 J 22 / 系统类型 给水 / 系统缩写 J /
+      管段 PE 63 - GB/T 13663 - 1.0 MPa / 规格类型 / 材质 PE 63 / 粗糙度 0.002 /
+      管内底标高 4401.1 / 面积 5.756 / 系统分类 家用冷水，与 Revit 面板一致。
+      分类分布：卫生设备 149 / 湿式消防系统 76 / 家用冷水 67。
+
+v3.22.0　2026-12-23
+----------------------------------------------------------------
+类型：修复（字段中文化 / RvtIO 全量内置参数 / 统计维度合并）
+背景：用户反馈 ① 预览页 Pipe Segment 仍为英文；② 转码状态应并入几何统计区域、
+      维度不重复；③ 学校内小市政 element_3327772 机械属性不完整、尺寸标注未显示。
+改动到文件：
+  - bin/rvtio_props.py：BUILTIN_PARAM 从 9 项扩到 40+ 项（Revit 跨项目固定内置 ID），
+    支持值类型 'len'(ft→mm×304.8) / 'area'(ft²→m²×0.092903) / 'id'(ElementId 展开对象名)；
+    补齐机械（管段/规格类型/材质/粗糙度/管内底标高/剖面/面积）、机械-流量（压降/摩擦/
+    速度/摩擦系数/流量状态/相对粗糙度/雷诺数/流量/其他流量）、尺寸标注（尺寸/外径/内径/
+    长度/整体尺寸）、约束（参照标高/起点端点中间高程/顶部底部高程/坡度）；
+    parse_compact 也经 zh_field 翻译，消除 Pipe Segment 与「管段」重复。
+  - bin/zh_fields.py：补 HostElementId→宿主元素ID。
+  - server.py：缓存命中路径补 zh_translate_glb（旧缓存 GLB 也全中文）；
+    缓存键 props 升 v3.22 使旧缓存失效。
+  - preview/index.html + css/helm.css + js/app.js：删除左侧独立「转码状态」块与
+    「视图与截图」浮层里的重复统计；集合统计并入底部「GEOMETRY / 几何统计」仪表台，
+    8 个去重维度（顶点/三角面/网格/构件/大小/材质/贴图/动画），删除重复的
+    OBJECTS / DRAW CALLS / FACES；仪表台与浮层尺寸相应调整。
+验证：
+  - 学校内小市政完整转码（cache=0）：element_3327772 机械组含管段 PE 63 - GB/T 13663 -
+    1.0 MPa、规格/类型、材质 PE 63、粗糙度 0.002、管内底标高 4401.1、面积 5.756；
+    机械-流量 9 项全齐；尺寸标注 尺寸 300.0 / 外径 315.0 / 内径 257.8 / 长度 6107.0，
+    与 Revit 属性面板逐项一致。
+  - 全模型剩余纯英文字段仅 IfcClass / ElementId（刻意保留的技术标识），Pipe Segment 消失。
+  - 浏览器实测底部几何统计 8 项完整显示、无裁切、无重复维度。
+  - Python/node 语法全通过，服务正常。
+
+v3.21.0　2026-12-22（夜间质量检查）
+----------------------------------------------------------------
+类型：质量检查（清理冗余 / 修复缺陷 / 属性提取最优解验证）
+背景：用户要求进行质量检查，清除冗余无效文件与代码，并针对构件属性提取验证
+      RVT GZIP 流 vs RvtIO 哪条是最优解，必要时用 MCP 验证。
+
+【清理项】（备份于 D:\WorkBuddy\_qc_backup_20261222，可恢复）
+  - __pycache__ 目录 22 个 .pyc（自动重建）
+  - web/system_types.csv（v3.7.0 废弃的系统表路线，转码链路已不用）
+  - bin/EULA.md（与 bin/licenses/EULA.txt 完全重复）
+  - preview/dock_options.html（方案选型页，用户已选定 B 方案）
+  - preview/_backup_v34_v35/（用户明确否决的旧 UI 风格）
+  - bin/rvt_deep.py::auto_fill_system_types_csv + import csv（配套废弃 CSV）
+  - bin/optimize_glb.py::mesh_bounds（无调用）
+  - server.py: apply_system_types 主体 + load_system_types + _TYPE_CLASS +
+    _classify_system（GZIP 流猜测 + 分类硬编码推断，实测无效且会产出错误值）
+
+【属性提取最优解验证结论】（两个不同模型实测）
+  · GZIP 流（rvt_deep）：入口大厅 0 条、学校小市政 0 条、车库 1 条错误映射
+    （I→消防强电桥架寂）。"缩写位于类型名前 85~115 字节"布局假设仅对早期地下
+    管网模型成立，换模型即失效且会写错值 → **停用，仅保留文件作诊断**。
+  · RvtIO：入口大厅 14386 构件 / 16.4s，学校小市政 16502 构件 / 24.3s；文字组、
+    机械组、尺寸标注、约束等字段齐全（Pipe Segment=管段、系统类型=雨水）。
+    命中缓存 0.2s。**确认为通用主路径**。
+  · MCP（Revit API）：唯一能读系统分类内部枚举（Sanitary→卫生设备）的路径，
+    但依赖 Revit GUI 会话（视频驱动崩溃、模态框阻塞、文件锁均会中断）。
+    **定位为补充路径 + 结果按 RVT 哈希全局缓存**。
+  最优组合 = RvtIO 主取属性 + MCP 补系统分类 + 全局缓存兜底，彻底不依赖 GZIP 猜测。
+
+【修复项】
+  1. apply_system_types 停用（返回 0 不改 GLB），消除错误映射与分类推断。
+  2. apply_revit_api_classification 改三级取值：job 缓存 → %TEMP%/rvt2glb-api-cache/
+     <RVT SHA256>.json 全局缓存 → MCP 现场导出。MCP 离线时复用历史真实值，不猜测。
+     验证：关闭 Revit 后重转，2147 节点系统分类从全局缓存恢复，4773292=卫生设备。
+  3. rvt_deep.py 文档头标注"v3.21.0 起仅诊断工具，不参与转码"。
+
+【回归验证】
+  - 全量 Python/node 语法检查通过；服务健康 deepflow:true。
+  - 端到端转码 27.2s（引擎 15.6s + 后处理 10.6s），较质量检查前 66s 提速 59%。
+  - 4773292 机械组：系统名称 Y 4 / 系统类型 雨水 / 系统缩写 Y / 管段 UPVC-32-300 /
+    系统分类 卫生设备；字段名全部中文（IfcClass/ElementId 等技术标识按设计保留英文）。
+
+v3.20.0　2026-12-22
+----------------------------------------------------------------
+类型：修复 + 性能（字段中文化 / 计时纠偏 / 转码提速 40%）
+背景：用户反馈元素检查器仍有英文字段名（Pipe Segment=管段），且 20M 模型实测 76s、
+      列表只显示 21.6s（计时只统计引擎阶段），要求批量中文化并提速。
+改动到文件：
+  - bin/zh_fields.py：FIELD_ZH 补 20+ 条 RvtIO 内置参数与族参数映射（Pipe Segment→管段、
+    Horizontal/Vertical Justification→水平/垂直对正、Design Option→设计选项、
+    Family and Type→族与类型、Altezza→高度 等）；新增 translate_glb_fields() 就地批量
+    翻译 GLB extras 字段名（幂等，技术标识 ElementId/GlobalId/IfcClass 保留英文）。
+  - bin/rvtio_props.py：apply_props 写入时统一经 translate_key 中文化。
+  - server.py：
+    · 计时的 t_upload 提前到上传起点，elapsed 改为端到端（上传+引擎+后处理），
+      新增 engine_secs/post_secs 单独展示；前端列表现显示真实总用时。
+    · 提速：RvtIO 解析 RVT（~36s）改与引擎解析（~14s）并行——转码开始即后台线程
+      启动 rvtio_extract，引擎完成后 wait 取结果，后处理阶段几乎零等待。
+    · 转码链路末尾调用 translate_glb_fields 全局中文化。
+验证：
+  - element_4773292 机械组：系统名称 Y 4 / 系统类型 雨水 / 系统缩写 Y /
+    管段 UPVC - 32-300 / 系统分类 卫生设备（Pipe Segment 已中文化）。
+  - 端到端 66.1s → 39.9s（-40%），并行后 rvtio_extract 仅等 3s；阶段计时：
+    apply_props 1.3 / apply_systems 4.5 / apply_param_groups 3.5 / rvtio_apply 0.4 /
+    apply_system_types 2.0 / revit_api 1.4 / optimization 3.7s。
+  - 保留英文：IfcClass/ElementId（技术标识）、A/B/H/D1/Altezza 类族公式参数。
+说明：诊断用 [计时] 日志保留在 stderr，便于后续继续定位瓶颈。
+
+v3.19.0　2026-12-22
+----------------------------------------------------------------
+类型：功能（Revit 原生 API 补齐「系统分类」）
+背景：用户要求 BIM_GO 彻底无损形成 Web3D 可复用 GLB。系统分类是 Revit 系统族类型的
+      内部枚举，DDC 引擎 / RvtIO / IFC / RVT 二进制流四条路径都拿不到（此前深挖二进制
+      未果）。本机装有 Revit 2020，改用 Revit 原生 API 直取，彻底解决。
+改动到文件：
+  - bin/revit_api_props.py（新增）：通过 mcp-servers-for-revit 插件的 8080 TCP 服务
+    调用 send_code_to_revit，在 Revit 进程内读 MEPSystemType.SystemClassification；
+    手写 JSON 避开 Newtonsoft 版本冲突；CLASS_CN 枚举→中文映射；apply_to_glb 注入机械组。
+  - server.py：转码链路接入 apply_revit_api_classification()；缓存命中重放；缓存写入
+    revit_api_props.json。无 Revit/插件时静默跳过，不影响原链路。
+  - 环境修复：Revit.exe.config 加 System.Runtime.CompilerServices.Unsafe 绑定重定向
+    (0..6.0.0.0 → 6.0.0.0)，Immutable/Metadata 换 net462 版，修复 Roslyn 动态编译
+    的 PerTypeValues`1 类型初始化异常。
+验证：
+  - Revit API 实测 element_4773292 = Sanitary|雨水 → 系统分类「卫生设备」。
+  - 入口大厅模型 2147 个节点注入成功；机械组 = 系统名称 Y 4 / 系统类型 雨水 / 系统缩写 Y /
+    系统分类 卫生设备。
+  - 分类分布：FireProtectWet 2135 / SupplyHydronic 402 / ReturnHydronic 362 / Sanitary 192 / SupplyAir 95。
+说明：本地需 Revit 2020 打开对应模型并启动 MCP Switch（8080）；服务器未装 Revit 时自动跳过。
+
+v3.18.0　2026-12-22
+----------------------------------------------------------------
+类型：修复 · 缓存命中旧 GLB 导致文字/机械组属性丢失
+用户反馈 element_4773292 元素查看器显示「系统名称=1F」且无机械组，Revit 原始为
+「楼层=1F」+ 机械组字段。核查 GLB 数据本身正确，根因是缓存命中了修复前的旧 GLB
+（v3.13 前楼层被错改系统名称、无 RvtIO 机械组补数）：转码页默认走缓存，
+新转码（cache=0）正确但用户看到的是旧缓存结果。
+  - server.py：缓存键 params 新增 "props": "v3.18"，旧缓存全部失效。
+  - 缓存命中路径：把缓存目录里的 rvtio_props.json 重新应用到复制后的 GLB
+    （不重读 RVT，仍秒级），保证属性规则升级后旧缓存不会缺字段。
+  - 转码写缓存时：把 job 目录的 rvtio_props.json 一并复制进缓存目录。
+验证：入口大厅机电模型（新）走默认缓存路径转码，第二次命中缓存（0 秒），
+  element_4773292 文字组={专业:给排水,楼层:1F,系统类型:雨水}，
+  机械组={系统名称:Y 4,系统类型:雨水,系统缩写:Y,Pipe Segment:UPVC-32-300,管类:698339}。
+
+v3.17.0　2026-12-22
+----------------------------------------------------------------
+类型：修复 · RvtIO 取数改为通用方案，彻底解决"每个模型都要重新分析"
+用户指出：以为处理完地下管网后所有 RVT 都能取到文字/机械数据，实测并没有。
+根因：v3.16.0 把车库模型的共享参数 ID（4918904=专业/4919021=系统类型/
+4919138=楼层）写死在 SHARED_PARAM，换模型 ID 不同就取不到。
+通用方案（bin/rvtio_props.py 重写）：
+  - 一次 RvtIO 运行同时导出 compact + full JSON（--compact-json/--full-json）。
+  - parse_compact()：按 RvtIO 已解析的「中文组名+字段名」取值——共享参数 ID 各项目
+    不同，但字段名稳定；只取 GROUP_MAP 映射的中文组，过滤 IFC Parameters 等英文噪声组。
+  - parse_full()：只取 Revit 内置参数（BuiltInParameter，ID 跨项目固定），
+    并沿 -1140334/-1140333 的系统类型 ElementId 展开到系统类型对象名。
+  - merge_props() 按 ElementId 合并，full 优先；apply_props 只补 GLB 缺失字段。
+  - 删除项目特定 SHARED_PARAM 硬编码，新增风管系统类型展开。
+回归验证（两套代码完全相同、未改任何 ID）：
+  - 车库机电模型（新）：45075 构件，三个目标构件文字+机械组字段齐全。
+  - 学校内小市政机电（新）：16502 构件，文字组 708 个、机械组 434 个构件取到字段，
+    样本如 3304544 专业=给排水/楼层=埋地/系统类型=消火栓给水 + 系统名称=XH 1/XH/消火栓给水。
+  - 缓存 GLB 用通用结果补 11617 节点。
+验证：py_compile 通过；两模型字段核对正确。
+
+v3.16.0　2026-12-22
+----------------------------------------------------------------
+类型：改进 · RvtIO 改走完整参数证据链，机械组字段从系统对象真实取值
+用户贴出此前"地下管网"的处理路径截图（rvt-rs 分页 gzip → 系统定义对象 → 证据链），
+指出机械组字段应沿同一路径从 RVT 系统对象取，而不是只靠 RvtIO compact JSON 或 IFC 映射。
+按该路径用 RvtIO `--json-full` 导出完整参数（45927 构件/669 参数定义），建立证据链：
+  4802453/4803772/4802454 → -1140324(RBS_SYSTEM_NAME_PARAM)='ZP 4'
+  → -1140334(RBS_PIPING_SYSTEM_TYPE_PARAM)=1443834
+  → 系统类型对象 1443834 '喷淋给水（支管）'
+  → -1140332(RBS_SYSTEM_ABBREVIATION_PARAM)='ZP'。
+  -1150410=11 经参数定义核对是 RBS_SYSTEM_RISEDROP_2LINEDROPSYMBOL_PARAM，非系统分类；
+  "湿式消防系统"未作为构件保存参数出现，不推断填充。
+  - bin/rvtio_props.py：extract_props 改用 --json-full；新增 parse_full() 按
+    SHARED_PARAM（4918904=专业/4919021=系统类型/4919138=楼层）与 BUILTIN_PARAM
+    映射直接取值，并沿 -1140334 展开系统类型对象名；compact 解析保留为兜底。
+  - 缓存 GLB 再用完整证据链补 11119 节点：三个目标构件文字组与机械组字段齐全。
+验证：node --check / py_compile 通过；parse_full 输出三构件均含
+  文字{专业,系统类型,楼层} + 机械{系统名称 ZP 4,系统缩写 ZP,系统类型 喷淋给水（支管）}。
+
+v3.15.0　2026-12-22
+----------------------------------------------------------------
+类型：新增 · 接入 RvtIO 独立读取器，补回引擎拒绝读取的 Revit 属性
+用户指出此前讨论的 GitHub 项目 rvt-rs 可能获取机械属性。核查：DDC RVTconverter.exe
+就是 rvt-rs 2.0.2 封装（report.json 的 package_version/git_commit/rustc 同源），
+换 rvt-rs 绕不开 UPSTREAM_OWNER_REFUSED。改用另一套独立实现 RvtIO（IOExtend/RvtIO，
+.NET 8，纯托管），实测 `--compact-json` 能读到引擎 REFUSED 的字段：
+  - 4802453 文字组：专业=给排水 / 楼层=B1F / 系统类型=喷淋（此前完全缺失）
+  - 4803772 文字组：专业=给排水 / 楼层=B1F / 系统类型=喷淋（此前完全缺失）
+  - RvtIO 无机械组系统继承字段（系统分类/系统名称/缩写），仍由 v3.14.0 的 IFC 映射补齐。
+实现：
+  - 新增 bin/rvtio_props.py：extract_props()（调用 RvtIO CLI 导出紧凑 JSON，解析
+    {ElementId: {中文组: {字段: 值}}}，结果缓存到 job 目录避免 repair 重复导出）
+    与 apply_props()（只补 GLB grouped/zh 中缺失字段，不覆盖引擎已有值）。
+  - server.py：转码链路 apply_param_groups 之后调用 extract+apply；repair 链路复用缓存 apply。
+  - 依赖：本地 .NET 8 运行时 D:/WorkBuddy/.dotnet 与 RvtIO.Cli.dll D:/WorkBuddy/.rvtio
+    （可用环境变量 BIMGO_RVTIO_DOTNET / BIMGO_RVTIO_CLI 覆盖）；缺失时静默跳过，不影响原链路。
+  - 已对当前缓存 GLB 热修复 11817 节点，三个构件文字组完整。
+验证：py_compile 通过；RvtIO 完整读取 45189 个构件属性；热修复后三个构件字段核对正确。
+注意：服务器端未安装 .NET 运行时，同步代码后该能力在服务器暂不生效（静默跳过）。
+
+v3.14.0　2026-12-22
+----------------------------------------------------------------
+类型：改进 · IFC 系统字段映射到 Revit 原生「机械」组
+用户指出转码过程没有取 Revit「机械」组数据。核查确认：此前只写了 mep_system* 与
+「转换信息」组的 IFC系统名称/类型/分类，未映射到 Revit 属性面板「机械」组原生字段。
+  - bin/inject_props.py inject_systems()：在 IFC 系统命中节点上，把系统对象真实值写入
+    revit_properties_grouped["机械"]：系统名称=IFC Name（如 ZP 4）、
+    系统类型=IFC ObjectType（如 喷淋给水（支管））、系统缩写=系统名首 token（如 ZP）。
+    只写 grouped 机械组，不写扁平 zh/rp——CSV 文字组已有同名「系统类型=喷淋」，
+    扁平写入会覆盖真实实例参数造成字段错位（v3.13.0 刚修过同类问题）。
+  - 已对缓存 GLB 热修复 9409 个节点；4802454/4803772 机械组现已显示上述三项真实值。
+  - 系统分类「湿式消防系统」IFC 系统对象无对应字段（Description=$、PredefinedType=NOTDEFINED），
+    不做推断填充；压力等级/损失方法等同样未在引擎导出结果中出现，不伪造。
+验证：py_compile 通过；热修复后 4802454 文字组仍为 {专业:给排水,系统类型:喷淋,楼层:B1F}，
+  机械组为 {系统名称:ZP 4,系统类型:喷淋给水（支管）,系统缩写:ZP}。
+  4802453 喷头不在 IFC 系统归属（guid_to_system 无），仍无法补机械组。
+
+v3.13.0　2026-12-22
+----------------------------------------------------------------
+类型：修复 · 属性「楼层」被错改为「系统名称」；并记录引擎属性读取缺口根因
+用户报车库机电模型（新）三个构件属性异常。逐层核查：
+  - element_4802454：CSV/IFC 原始字段均为「楼层=B1F」，但 v3.5.12 的
+    param_groups.DISPLAY_RENAME 硬编码把「楼层」改名「系统名称」，导致 GLB 显示
+    「系统名称=B1F」（错误）。旧模型 CSV「楼层=埋地」同样证明该改名不成立。
+    修复：移除该映射，只保留「查找表名称→查找名称」；注释写明证据。
+  - 已对缓存 GLB 做原地热修复（6317 节点：把 grouped 里值等于 zh['楼层'] 的
+    「系统名称」键改回「楼层」），无需重转即可看到正确字段名。
+  - element_4802453 / 4803772（以及 4803772 的机械组字段）缺失并非前端或注入逻辑问题：
+    property_scopes.jsonl / properties.sqlite 明确标记这些 owner 为
+    UPSTREAM_OWNER_REFUSED，原因 "extension registry unavailable: metadata cumulative
+    work budget"；本模型共 4244 个 owner 被拒。elements.csv、properties.jsonl、
+    IFC Revit_Parameters 属性集、SQLite 全路径均无这些字段值——引擎未读出，
+    无法从已导出成果补回。按类别过滤（--ifc-categories Sprinklers）与 --sqlite
+    全量导出均已实测，仍为 REFUSED。
+验证：热修复后 4802454 文字组 = {专业:给排水, 系统类型:喷淋, 楼层:B1F}；
+  param_groups.py 改动对所有后续转码生效。
+
+v3.12.0　2026-12-22
+----------------------------------------------------------------
+类型：微调 · 转码页上传区补充说明 FBX 文件的作用
+用户要求上传区灰色文字说明补充 FBX 的作用。web/convert.html 的 .drop .small 增加第二行：
+「补充 FBX（可选）：附加 Revit 导出的同名 FBX，用于在转换后自动修补引擎在带洞口大平面
+（如楼板）上丢失的面；不附加也能正常转换。」
+口径与队列阶段「FBX 修补被丢弃的面」及 /repair 补面链路一致，并明确 FBX 为可选、非必需。
+验证：内置浏览器实测上传区两行灰字清晰、单行不溢出。
+
+v3.11.0　2026-12-22
+----------------------------------------------------------------
+类型：改进 · 构件树四页签统一新增「全部」上级目录，便于整体显隐控制
+用户要求四个页签都增加上级目录「全部」。
+  - preview/js/app.js：buildComponentTree 新增 wrapWithAllRoot(allMeshes)，把各页签现有
+    一级目录整体移入新合成行「全部 (N)」下（默认展开，不对应单个 3D 节点；带 ⤓ 导出全部）；
+    项目浏览器/专业/系统/楼层四页签统一套用，勾选即联动当前模型全部构件显隐。
+  - refreshTreeChecks() 改为按 groupRows[group].meshes 的真实 cbxVisible 数据驱动回算，
+    不再依赖已建 DOM 的 data-id 行——解决「全部」下级为合成行时状态恒为 true 的问题，
+    各级合成行与单个构件勾选后均调用 refreshTreeChecks 同步父级状态（惰性展开也不失真）。
+  - TREE_LOGIC 同步升级 v3.11.0：common.root 说明「全部」行口径，四页签 structure 前补「全部 →」，
+    renderTreeLogic 展示顶层目录说明。
+  - preview/index.html：新增 .all-root/.all-row 高亮样式；取值逻辑弹窗版本号 v3.7.2→v3.11.0。
+验证：node --check 通过；内置浏览器实测四页签均出现「全部 (684)」，
+  取消勾选后 11 个目录行全部同步取消，再勾选全部恢复；导出全部按钮可用。
+
+v3.10.0　2026-12-22
+----------------------------------------------------------------
+类型：改进 · 底部控制台取消隐藏/展开，始终显示
+用户要求底部不需要隐藏，常驻即可。
+  - preview/css/helm.css：#dock 移除 translateY(78%) 收拢位移与 transition，
+    删除 #dock.helm 与 #dock:not(.helm) 规则，三段仪表坞固定 displayed。
+  - preview/js/dock.js：删除 initHelm() 及 boot 中调用，不再监听 mousemove/mouseleave
+    切换 .helm 类；浮层切换、拖拽、面板折叠逻辑不变。
+验证：鼠标移到画面中部（远离底部）时底部三段仍完整显示；node --check 通过。
+
+v3.9.0　2026-12-22
+----------------------------------------------------------------
+类型：改进 · 取消方向舵，正式落地方案 B「分体仪表坞」
+用户在 4 套底部设计方案中选定 B。彻底移除扁椭圆方向舵（SVG 舵轮、轮辐、刻度、橡胶握把、
+中央圆形徽章、椭圆按钮轨迹），改为左仪表台（几何统计）+ 中央横向工具条（BIM·GO 标识 +
+8 个功能按钮）+ 右仪表台（实时帧率折线）三段分离布局。
+  - preview/index.html：#dock 重建为 .helm-instrument.left/.right + .helm-toolbar；
+    保留全部 ID（insVerts/insFaces/insObjs/insCalls/fpsVal/frameVal/fpsArea/fpsLine/
+    panelToggle 与 8 个 data-fly）；FPS SVG viewBox 保持 0 0 260 54 匹配 app.js 采样坐标；
+    .flyout bottom 172→126px、水印 110→116px；删除舵轮 SVG 与 helm-readout。
+  - preview/css/helm.css：整体重写为方案 B 样式（仪表台 226×90、工具条 56px 高、
+    按钮 36px 圆形），收拢态 translateY(78%) 仅露上沿细光，鼠标靠近底部 120px 完整展开；
+    保留边缘刻度尺与四角标记；重写 1400/1100/900/720 响应式断点。
+  - preview/js/dock.js：initHelm 精简为靠近底部展开触发（120px），删除所有舵轮几何计算；
+    浮层选择器 .icon-btn[data-fly] → .tool[data-fly]。
+  - app.js 无需修改（按 ID 绑定，ID 全部保留）；选型页 preview/dock_options.html 保留存档。
+验证：node --check 通过，无 helm-dial/helm-readout/helm-tools 残留；内置浏览器实测
+  1099×1258 视口：三段布局完整、展开/收拢正常、浮层（灯光与画质）在工具条上方正常弹出、
+  几何统计正确显示；FPS 折线样式与采样逻辑未变（后台节流时数值刷新慢属浏览器行为）。
+
+v3.8.1　2026-12-22
+----------------------------------------------------------------
+类型：设计稿 · 底部控制台 4 套方案选型页（供用户挑选，正式页面暂未改动）
+用户反馈扁椭圆方向舵不好看，要求取消方向舵效果、先给多套底部效果图选择。
+新增 preview/dock_options.html（独立离线页，复用 glass.css 与 BIM·GO LOGO，
+模拟 3D 视口与网格/建筑线框，可切换方案、点图标高亮、预览收拢/展开态）：
+  - A 极简胶囊条：高 58px，居中玻璃胶囊 + 8 工具 + 3 组关键读数，视口占用最小。
+  - B 分体仪表坞：高 90px，左右仪表卡 + 中间横向工具条，中央留空、无弧形元素。
+  - C 通栏玻璃甲板：高 66px，全宽贴底三段分区，含 FPS 折线，专业软件底栏气质。
+  - D 悬浮双层控制带：总高约 176px，上层双仪表错落 + 下层居中工具带与圆形 LOGO 徽章。
+四套均保留 8 个功能按钮与几何/遥测数据，无任何舵轮造型。
+验证：内置浏览器逐套实测截图，修正 C 方案 FPS 折线样式作用域与 D 方案徽章 LOGO 尺寸。
+待用户选定后再落地到 preview/index.html + helm.css + dock.js。
+
+v3.8.0　2026-12-22
+----------------------------------------------------------------
+类型：改进 · 方向舵展开压矮 + 横向加宽，转码页整体布局放宽
+用户反馈「方向舵展开再矮一点，布局整体可以宽一些」。
+预览页方向舵（preview/index.html、preview/css/helm.css、preview/js/dock.js）：
+  - 舵轮由正圆半圆改为扁椭圆半圆：SVG viewBox 400×220 → 560×156（圆心 200,200 → 280,108；
+    外环 rx244/ry96、碳环 215/84、发光弧 183/68），展开视觉高度 220→156px（-29%），
+    横向宽度 400→560px（+40%）；新增 .helm-base 底座横梁托住弧脚，与底部刻度尺衔接。
+  - dock 900×250 → 1240×176，两侧仪表台 232×108 → 280×96，收拢态 translateY 46%→52%；
+    中央徽章 132→88px（LOGO 104→70px），圆心上移保证徽章完整不被状态栏裁切；
+    8 个发光按钮沿椭圆弧 rx228/ry77 分布（--bx/--by 替代原圆轨迹 --a/--r）。
+  - dock.js 刻度/轮辐/握把/按钮全部改为椭圆参数；expandedZone 改用 getBoundingClientRect().height
+    以兼容响应式 scale；helm.css 重写 1400/1100/900/720 断点避免中等宽度下仪表台与舵轮挤压；
+    水印上移至 bottom:110px 避免与右侧仪表台重叠；index.html 移除与 helm.css 冲突的 #dock 宽度覆盖。
+转码页（web/convert.html）：header/main max-width 980→1360px、footer 960→1320px；
+  队列行网格列宽放宽（28px / minmax(200px,2fr) / minmax(180px,1.2fr) / 110px / 140px / 92px），
+  FBX 单元格上限 112→132px，多模型队列不再拥挤。
+验证：内置浏览器实测（1099×1258 视口，含 ≤1100 断点）：舵轮展开完整、徽章不裁切、
+  按钮沿椭圆环均匀分布、底座与仪表台不重叠、水印不遮挡；转码页 4 预设一行、无横向溢出。
+  全部控件 ID 与 data-fly 保持不变。
+
+v3.7.9　2026-12-22
+----------------------------------------------------------------
+类型：微调 · 方向舵中央 LOGO 加描边 + 圆形徽章底板，与舵轮融合
+用户反馈 LOGO 直接贴深色舵轮上融合不好。preview/css/helm.css：
+  - .helm-readout 改为 132px 圆形徽章：径向渐变深色底 + 1.5px 青色描边 +
+    双层金属环 box-shadow + 内圈细描边(::before)；精确定位到舵轮 SVG 圆心 (200,200)
+    （left:50%/top:200px/translate(-50%,-50%)），取代原轴心。
+  - .helm-logo 沿 alpha 轮廓加 4 向深色描边(0.95 不透明) + 青色外发光，
+    width 104px；亮度 1.5 提亮深蓝。
+验证：服务端 CSS 正确；浏览器窗口高度不足无法完整截到舵轮中央，代码定位已核对无误。
+
+v3.7.8　2026-12-22
+----------------------------------------------------------------
+类型：改进 · 用真实 BIM·GO LOGO 图片替换两处文字标识
+用户提供新版 BIM·GO LOGO（透明底 PNG：蓝色线框建筑+箭头，BIM 深蓝/GO 橙）。
+  - 新增 preview/assets/bimgo_logo.png（完整 LOGO，683×711）、bimgo_wordmark.png（字母部分，683×167），
+    从原图内容区裁剪（原图 1024×1024 透明底，内容 bbox 170,156–853,867）。
+  - 左上角顶栏：#topbar .logo 由文字改为 wordmark 图片（.brand-mark，高 26px，
+    brightness(1.75) 提亮深蓝以适配深色顶栏）。
+  - 方向舵中央：helm-readout 由文字改为完整 logo 图片（.helm-logo，宽 112px，
+    brightness(1.45) 提亮适配深色舵轮）。
+验证：两图 HTTP 200、image/png；浏览器实测左上角字母 LOGO 清晰显示；CSS/HTML 引用正确。
+
+v3.7.7　2026-12-22
+----------------------------------------------------------------
+类型：微调 · 方向舵中央区域改为只显示 BIM·GO 标识（原来是构件数字）
+用户提供了 BIM·GO LOGO（深色圆角底、青色线框建筑+橙色箭头、BIM 白/GO 橙），
+要求舵轮中央不显示数字，只显示 BIM·GO。
+preview/index.html：helm-readout 由 <div id="helmVal">READY</div>+副标题改为
+  <div class="big logo"><span class="bim">BIM</span><span class="dot">·</span><span class="go">GO</span></div>
+preview/css/helm.css：新增 .logo/.bim/.dot/.go 样式（BIM 白、点与 GO 橙，对齐 LOGO 配色）；
+  去掉不再用的 .cap 副标题样式。
+preview/js/app.js：删除 setTxt('helmVal', meshes+' OBJ') 更新（否则数字会覆盖标识）。
+验证：node --check 通过；服务端 HTML/CSS/JS 已返回正确内容；JS 无 helmVal 引用。
+
+v3.7.6　2026-12-22
+----------------------------------------------------------------
+类型：新增 · 全项目植入作者署名，交付 GLB 自带作者元数据
+作者：刘志海 lzh11233@163.com
+源码署名：server.py + bin/*.py（docstring 后注释）、preview/index.html + app.js + dock.js、
+          preview/css/glass.css + helm.css、web/index.html + convert.html、两个 bat、README.txt。
+        统一旧署名（原 preview 两处写的是手机号 15166686615，现改为邮箱）。
+GLB 署名：bin/inject_props.py 新增 stamp_author() + AUTHOR_TAG，写 glTF asset.generator 与
+          asset.extras{author,authorEmail,organization}，幂等（重复调用不累积）；
+          server.py 新增 apply_author_meta()，在 /convert 与 /repair 链路末尾调用——
+          交付的 GLB 下载给 WEB3D 复用时，asset 里直接带作者信息。
+        预览器 app.js 的导出 GLB 作者元数据同步改为邮箱。
+验证：stamp_author 单测通过（asset 正确 + 幂等）；py_compile/node --check 通过；
+      端到端重转（job_1797910310521_11480_0001）GLB asset.generator 含 "BIM_GO by 刘志海 ·
+      lzh11233@163.com"，asset.extras 含 author/authorEmail，684 节点完好。
+
+v3.7.5b　2026-12-22
+----------------------------------------------------------------
+类型：清理 · 删除两份结论已过时的历史文档（本地+服务器）
+  1) 系统类型表_使用说明.txt：基于 v3.6.5 的 CSV 中转方案，v3.7.0 已废弃；
+     文中"系统类型列为空"前提被 v3.7.1 推翻（RVT 流可提取 39 个映射）。
+  2) 系统字段与连接件诊断报告.txt：核心结论"离线拿不到系统字段、唯一路径是 Revit 端导出"
+     已被 v2.2/v3.5.5/v3.7.0/v3.7.1 全部推翻；取证细节更新日志已有结论性记录。
+  备份到 %TEMP%\bimgo_doc_backup_20261222_112549；本地与 X:\BIM_GO 均已删除。
+
+v3.7.5a　2026-12-22
+----------------------------------------------------------------
+类型：部署 · 同步 v3.6.5~v3.7.5 全部更新到服务器 X:\BIM_GO
+同步 10 个文件：README/更新日志/server.py/两个 bat/bin/inject_props.py+rvt_deep.py(新增)/
+preview/index.html+app.js/web/convert.html。备份服务器旧版到 X:\BIM_GO_backup_20261222_112140（9 个文件）。
+未同步：error.log、3 个 _backup 备份文件（刻意留本地）。校验：全目录对比仅剩这 4 个；
+服务器 README=v3.7.5、缓存清单/多级树/RVT 流提取/近似着色标记齐全。
+注：服务器 9001 端口当前未运行，覆盖文件后下次双击「服务器启动.bat」即以新版启动。
+
+v3.7.5　2026-12-22
+----------------------------------------------------------------
+类型：改进 · 构件树三页签末级到"系统类型"为止，不再展示到构件
+用户要求：楼层=楼层→系统分类→系统类型；系统=系统分类→系统类型；专业=专业→系统分类→系统类型；项目浏览器不变。
+preview/js/app.js：
+  - 新增 getSysClass()/getSysType() 取系统分类/类型（真实属性优先，'$'/空→'未分类型'）。
+  - 新增通用 buildDimTree(mode)：递归分桶建多级组，中间级可展开、末级 leaf-group（• 无展开箭头，
+    点击框选整组，勾选/导出仍按组生效）；楼层一级 floorKeySort，未分*置底。
+  - 替换 system / discipline / floor 三分支为统一调用 buildDimTree。
+  - 同步 TREE_LOGIC：三页签 structure/priority 更新为多级描述；版本→3.7.5。
+验证：浏览器实测——系统=系统分类(家用冷水/燃气/湿式消防/卫生设备…)→系统类型(设计污水/雨水/废水…末级•)；
+      专业=专业(电气/给排水/机电/结构/暖通)→系统分类→系统类型；楼层=楼层(Level1/1F/…)→系统分类→系统类型；
+      项目浏览器保持三级族类别→族→类型不变。备份 preview/js/_app_backup_v374.js。
+
+v3.7.4　2026-12-22
+----------------------------------------------------------------
+类型：新增 · 转码页显示缓存清单，历史模型随时预览（无需重转）
+背景：用户希望在转码页看到缓存清单，方便随时预览已转模型。
+后端 server.py：
+  - 新增 /cache/list（返回 key/模型名/大小/时间/构件数/系统类型数）；
+    /cache/preview（把缓存目录注册成 cache_ 前缀的只读 job，返回预览参数，不复制文件）；
+    /cache/delete（删单条缓存+索引）。
+  - CACHE_JOBS 独立字典存缓存预览 job，不参与 JOBS 的 LRU 清理；
+    /download 与 /chunk 同时查 JOBS 与 CACHE_JOBS。
+前端 web/convert.html：队列下方加"缓存模型"区，每行显示名称/大小/时间/构件数/系统类型数，
+  带预览/下载/删除按钮，刷新按钮实时拉取。
+验证：/cache/list 返回 1 条（修订版室外管线 20.4MB / 31779 构件 / 512 系统类型）；
+  /cache/preview + /chunk 返回 200；浏览器实测缓存模型正常渲染（684 meshes）。
+备份：web/_convert_backup_v373.html。
+
+v3.7.3　2026-12-22
+----------------------------------------------------------------
+类型：修复 · 四个页签无法展开下级（惰性构建 key 用错 DOM 属性）
+根因：buildNode/buildGroup/buildFamilyGroup 用 kids.uuid 作 lazyBuilders 的 key，
+      但 DOM 元素没有 .uuid（那是 THREE.Object3D 的属性），取值恒为 undefined，
+      所有分组的延迟构建器互相覆盖 → 点 ▸ 展开时建不出子节点（"展开"按钮也因此失效）。
+修复：preview/js/app.js 新增 nextLazyKey() 自增唯一 key，替换 4 处 kids.uuid 用法。
+验证：浏览器实测"项目浏览器"点展开能看到族级下级（井136/中低压…/照明电…），
+      "专业"页签展开能看到 element_53... 构件行；四页签共用同一机制，全部恢复。
+注：取值逻辑语法（TREE_LOGIC）本次未改动，仅版本号随包更新。
+
+v3.7.2　2026-12-22
+----------------------------------------------------------------
+类型：改进 · 系统类型近似着色 + 构件树专业归属修正 + 取值逻辑语法查看入口
+背景：用户指出 BIM 建模标准的着色名与实际模型系统类型常不一致，需近似匹配；
+      并要求检查构件树四页签逻辑、把取值逻辑语法做成可查看入口供开发人员调用。
+改动到文件：
+  - bin/inject_props.py：新增 SYSTEM_ALIASES 近似匹配表（优先于关键词匹配）：
+    采暖热水回水→市政高温热水回水管 RGB(255,204,153)；
+    采暖热水供水→市政高温热水供水管 RGB(255,204,51)。只改颜色，不写属性、不改系统名。
+  - preview/js/app.js：
+    * sysTypeToDiscipline 修正优先级——更具体规则在前，避免"采暖热水供水"含"水"
+      被给排水抢先命中（现归暖通）；顺序：燃气>暖通>给排水>电气。
+    * 新增 TREE_LOGIC 取值逻辑定义（四页签数据源优先级 + 规则 + 近似着色别名 +
+      开发人员 API），暴露 window.BIMGO_TREE_LOGIC 供外部调用；
+      modal 渲染函数 renderTreeLogic，随目录树逻辑同步。
+  - preview/index.html：构件树标题行加"ⓘ 取值逻辑"按钮 + modal 容器。
+  - 清缓存 + 重启服务（近似着色改动需重启生效）。
+验证：近似着色 采暖热水供水→(247,197,49)≈标准(255,204,51)、回水→(247,197,148)≈(255,204,153)，
+      其他系统（污水/供暖/给水）不受影响；app.js 语法通过；取值逻辑入口页面可访问。
+约定：后续任何目录树逻辑修改，必须同步更新 app.js 里的 TREE_LOGIC 定义（单一数据源）。
+
+v3.7.1a　2026-12-22
+----------------------------------------------------------------
+类型：修复 · 缓存版本标记升 v2 + 清理旧缓存（避免命中全量识别前的 GLB）
+背景：v3.7.0/v3.7.1 缓存标记同为 deepflow:v1，全量识别前生成的缓存（system_types=474，
+      仅 7 个映射）会被新代码命中，导致 542474 等构件仍无系统类型。
+改动：server.py 缓存标记 deepflow:v1→v2；清空 rvt2glb-cache 全部旧条目。验证 /health cache=0。
+
+v3.7.1　2026-12-22
+----------------------------------------------------------------
+类型：修复 · 系统类型全量识别（原来只认"设计XX管道"，遗漏大量类型）
+背景：用户发现 542474（RG 2 / 采暖热水供水）机械组无系统类型，且采暖热水供水/回水、
+      废水等类型都没进 GLB。根因：v3.7.0 的 _TYPE_RE 只匹配"设计XX管道"格式，
+      漏掉 RG/RH/F/XJ/XH 等所有非"设计"开头的类型名——规则太窄，非数据缺失。
+改动到文件：
+  - bin/rvt_deep.py：类型识别改全量语义白名单（_is_system_type + _TYPE_ROOTS 26 个词根），
+    限定系统定义流 Partitions/19+21+29（排除 /11 的图例/标记噪声），
+    缩写窗口收紧到 85~115 字节；多候选评分选优（排除"规划XX系统"、去"一次/高区"修饰、
+    优先"设计XX管道"完整名）。映射从 7 个扩到 39 个。
+    关键映射：RG=采暖热水供水、RH=采暖热水回水、F=废水、XJ=循环供水、XH=循环回水、
+    W=设计污水管道、J=设计市政给水管道、Y=设计雨水管道、ZJ=设计燃气管道。
+验证：39 个映射全部为合理系统类型；RG/RH/F/W 与 Revit 截图逐一核对一致。
+全模型回归：684 构件中 164 无系统（正常），520 有系统构件中 512 个有系统类型（98.5%），
+仅 TX×7/LD×1 共 8 个缺类型——这 8 个在 RVT 里本身就没存类型定义（Revit 属性面板也为空），
+不伪造值。重转命中 512 构件（原 474）。
+
+v3.7.0　2026-12-22
+----------------------------------------------------------------
+类型：改进 · 去掉人工系统表，转码时直接从 RVT 压缩流提取系统类型并关联
+背景：v3.6.5 靠交付方从 Revit 明细表导出 system_types.csv 中转，环节多、每个模型都要维护。
+      用户指出方向应是在转码环节直接解析 RVT 完成数据关联。GitHub 调研：REA 是通用二进制逆向
+      MCP（Ghidra/IDA 封装），不解决 RVT 私有格式；rvt-rs（Apache-2.0，169★，2026-12-20 更新）
+      的 stream_layout/compression 揭示 Revit 分页 gzip：每 64896 字节插 353 字节校验页尾，
+      剥掉后是标准 gzip、多 member 逐个 raw-DEFLATE 解压即得原始数据。
+改动到文件：
+  - bin/rvt_deep.py（新增）：纯 Python 复现分页剥离+多 member 解压；从系统族类型定义里
+    提取"缩写→系统类型"（W→设计污水管道、J→设计市政给水管道、Y→设计雨水管道、
+    Xs→设计室外消火栓管道、ZP→设计喷淋管道、ZJ→设计燃气管道、Jz→设计景观给水管道）；
+    缩写固定在类型名前 94~96 字节，窄窗口严格匹配避免二进制噪声。三小流 0.9s。
+  - server.py：load_system_types(rvt_path) 改为从 RVT 流提取；apply_system_types 按系统名
+    前缀（W 13→W）关联，写 mep_system_type + 机械组四项 + 精确着色；缓存键去掉 CSV 指纹
+    改 deepflow 版本标记；/health 暴露 deepflow；repair 流程同步恢复。
+  - web/convert.html：日志文案改为"已从 RVT 流提取系统类型"。
+  - web/system_types.csv 不再作为数据源（保留文件仅为兼容，程序不再读取）。
+验证：Partitions/21+19+29 三流 0.9s 提取 7 个缩写映射；539235（W 13）机械组系统类型=设计污水管道。
+
+v3.6.5　2026-12-21
+----------------------------------------------------------------
+类型：新增 · 系统类型表注入（免插件拿到精确系统类型与着色）
+
+用户决策：选 B——交付方从 Revit 自带明细表导出一张系统表，转码时关联注入，
+不让建模人员装插件。
+
+改动明细：
+  · 新增 web/system_types.csv（模板含 W 13=卫生设备/设计污水管道/W）：
+    列 = 系统名称,系统分类,系统类型,系统缩写；按 mep_system 关联。
+  · 新增 系统类型表_使用说明.txt：Revit 自带明细表/Dynamo 导出步骤。
+  · server.py：
+    - load_system_types() 读表；/health 暴露 system_types 条数；
+    - apply_system_types() 在转码+repair 后按系统名注入：mep_system_type/
+      classification 精确值、属性面板"机械"组四项、调用 recolor 精确着色；
+    - 系统表内容哈希纳入缓存键——改表后旧缓存自动失效。
+  · bin/inject_props.py：新增 recolor_systems(doc)——按精确系统类型重新
+    烘焙 baseColorFactor，覆盖前缀取色、避免 _sys_sys 累积。
+  · web/convert.html：转码日志显示"系统类型表命中 N 个构件"。
+
+验证方式：
+  · py_compile + node --check 通过；/health system_types=1。
+  · 重转室外管线：539235 机械组显示"系统类型=设计污水管道"，
+    颜色按精确类型匹配标准色；未列系统回退前缀取色。
+
+回退策略：无表或未匹配到 → 沿用 v3.6.4 前缀取色，不影响原流程。
+
+
+
+v3.6.4b　2026-12-21
+----------------------------------------------------------------
+类型：调查 · 系统类型在"项目浏览器-族-管道系统"里能否免插件读出
+
+用户提示：系统类型在 Revit 项目浏览器→族→管道系统（族类型），与构件
+机械-系统类型对应；不可能让所有建模人员装插件导出 CSV。
+
+深挖结论（系统对象可达性）：
+  · properties.jsonl 里 owner=422378 存在（category_id=-2008043 正是
+    PipeSystem 类别），但引擎状态 REFUSED（扩展字段容器不支持），
+    只导出 record 元信息、无 object 内容。
+  · 539235 参数 -1140334=422378（系统元素ID）证实关联到该系统对象。
+  · rvt-rs：declared_element_ids() 有 31779 个 ID，422378 在内——
+    系统对象确实在文件里；但 decoded_elements() 只解码 1152 个有几何
+    构件（Pipe/PipeFitting/...），无 PipeSystem 对象；write_ifc() 导出
+    也没有系统类型。
+  · 原始流 Partitions/21（600KB）是 Revit 自定义压缩，gzip/zlib 都解不开，
+    明文搜不到中文，需实现 rvt-rs 的 inflate_at 才能读——超出转码脚本范围。
+
+最终结论：系统对象在 RVT 文件里可达，但"系统类型"值存在压缩流内部，
+免插件只读工具（DDC / rvt-rs）都拿不到；唯一可靠途径仍是 Revit 端
+导出系统类型表。v3.6.4 前缀取色是免插件的可行替代（不写假属性）。
+
+
+
+v3.6.4a　2026-12-21
+----------------------------------------------------------------
+类型：调查 · 精确"系统类型"能否从 RVT 取出（GitHub 方案实测）
+
+用户问：能否让 GLB 知道 539235 是"设计污水管道"以精确着色；能否找 GitHub 方案。
+
+实测三条路，结论一致——取不到：
+  1. 当前引擎 DDC 未用选项：--ifc-profile full / --property-csv / --sqlite。
+     full profile 的 IFC 里 W 13 系统 ObjectType 仍是 $、无中文；full+sqlite
+     跑 10 分钟超时（2.2GB sqlite 中间文件），不实用。
+  2. GitHub 开源 rvt-rs（pip install rvt，纯净室 RVT 读取器 v0.29.0）：
+     能读 539235 的 20 个参数（含 500mmø 直径），但同样只有"构件保存值"；
+     decoded_elements 只解码 1152 个有几何构件（Pipe/PipeFitting/…），
+     没有 PipeSystem 系统对象——系统类型存在系统对象里，读不到。
+  3. 对照实验：539097（CSV 有"系统类型=给水系统"）在 rvt-rs 里有
+     项目参数 452577=给水系统；539235 没有该参数——说明截图里
+     "设计污水管道"是 Revit 从所属系统对象继承显示的，不是构件保存值。
+
+结论：只读文件工具（DDC / rvt-rs）都只能拿构件保存值；
+"系统类型"这类从 MEP 系统对象继承的值，只有 Revit API / Dynamo
+在打开模型时才能取到。精确值必须走 Revit 端导出一张"系统ID→系统类型"表，
+转码时按 element 的系统ID关联注入。当前 v3.6.4 的前缀取色是可行替代
+（W→污水管色），但不写伪造属性。
+
+
+
+v3.6.4　2026-12-21
+----------------------------------------------------------------
+类型：改进 · 按 BIM 建模标准全表着色 + 系统名缩写前缀取色
+
+问题现象：
+  用户转 修订版室外管线.rvt，element_539235 在 Revit 机械组有 14 项参数
+  （系统分类=卫生设备、系统类型=设计污水管道、系统名称=W 13 等），转码后
+  全部缺失；且管线未按 BIM 建模标准着色。
+
+取证结论（三处数据源逐一核对）：
+  · elements.csv：539235 只有 13 个引擎派生字段，截图 14 项机械参数无列；
+  · properties.jsonl：539235 有 31 条记录但全是几何/连接器对象，无 parameter 记录；
+  · IFC：Revit_Identity + 通用 Pset，无这些中文值；132 个 IfcDistributionSystem
+    的 ObjectType(第5参)全是 $，系统名是 W 13/J 5 等缩写、无中文关键词。
+  → 不是转换丢的，是引擎(DDC)对这批参数压根没读出来（跟车库模型同一边界：
+    公式/继承/类型表字段拿不到）。精确值"设计污水管道"无法从现有导出链路抓到，
+    除非 Revit 端用 Dynamo 导出这批参数再注入（需用户决策）。
+
+本次改动（着色，确定能做且不伪造属性）：
+  · bin/inject_props.py：
+    - SYSTEM_COLORS 从 standard_colors.json 全表 62 条构建（原来只有 12 条
+      简化键），长名优先匹配；这就是"没按标准着色"的直接原因。
+    - 新增 SYSTEM_PREFIX_COLORS：系统名缩写前缀→标准色，仅用于取色、
+      不写入属性字段（避免把推断值伪装成 Revit 原文）：
+      ZP=喷淋、Xs=消火栓(消防供水)、Jz=中水、J=给水、W=污水、F=废水、
+      Y=雨水、RG/RH=热水、TX=通风、LD=冷凝。
+    - system_color() 增加前缀兜底：中文关键词匹配不到时，按系统名首个
+      token（W 13 的 "W"）取标准色。
+  · 验证：W 13→污水管 RGB(153,153,0)、J 5→给水(0,230,230)、
+    Y 1→雨水(255,255,0)、ZP 1→喷淋(53,153,255)、Xs 4→消防(255,0,0)。
+  · 重启服务 + cache=0 重转，把颜色烘焙进 GLB baseColorFactor。
+
+待用户决策：
+  · 精确系统类型/机械 14 项：需要 Revit 端 Dynamo 导出参数表（CSV/JSON），
+    转码时按 element_id 注入。若用户提供该文件，可自动合并进 GLB extras。
+
+
+
+v3.6.3b　2026-12-21
+----------------------------------------------------------------
+类型：部署 · 同步 v3.6.0~v3.6.3a 全部更新到服务器 X:\BIM_GO
+
+  X: 网络盘恢复可访问，把本地主线（v3.6.3a）同步到服务器。
+  · 同步前备份服务器旧版到 X:\BIM_GO_backup_20261221_133500（9 个文件）。
+  · 同步 13 个文件：server.py / README.txt / 更新日志.txt / 服务器启动.bat /
+    bin(ifc_systems, inject_props, param_groups[新增]) /
+    preview(index.html, app.js, dock.js, helm.css[新增], field_groups.json[新增]) /
+    web/convert.html。
+  · 未同步：error.log（运行日志）、web/_convert_backup_v360.html（本地备份）。
+  · 校验：全目录对比仅剩上述 2 个刻意不同步的文件；服务器 README 版本
+    v3.6.3a，convert.html 含队列/FBX哈希/预览高亮按钮等全部新特性。
+  · 服务器 9001 端口当前未运行（Python 服务未启动），无需停服务；
+    下次在服务器双击 服务器启动.bat 即以新版启动。
+
+
+
+v3.6.3a　2026-12-21
+----------------------------------------------------------------
+类型：微调 · 在线预览按钮改成高亮主按钮 + 眼睛图标
+
+  用户反馈"在线预览"按钮不突出。原来它和下载链接混在结果行、样式相同、
+  文字小。改为：转换完成后，每行最右侧操作列放一个带眼睛 SVG 图标的高亮
+  主按钮（渐变底 + 强调色 + 发光阴影 + hover 上浮），所有行右对齐最显眼；
+  下载链接仍留在结果行。纯前端，刷新生效，node --check 通过。
+
+
+
+v3.6.3　2026-12-21
+----------------------------------------------------------------
+类型：修复 · 缓存命中仍重复执行 FBX 修补（白等 24 秒）
+
+问题现象：
+  用户发现带 FBX 的模型缓存命中后，仍显示"FBX 修补被丢弃的面"并等待。
+  实测：缓存命中 0 秒，但修补耗时 24 秒（16MB FBX + 重写 GLB + 重注入属性）。
+
+根因：
+  · 缓存键不含 FBX 哈希——带 FBX/不带 FBX/不同 FBX 都命中同一缓存；
+  · 缓存在 /convert 结束时写入（未修补），修补是之后独立的 /repair 请求，
+    结果没回写缓存——所以每次命中拿到的都是未修补 GLB，必须重新修补。
+
+修复：
+  · web/convert.html：新增 fileHash()（crypto.subtle SHA256）；转换前算 FBX
+    哈希作为 fbxhash 参数传给 /convert；命中 out.fbx_repaired 时跳过 /repair。
+  · server.py：
+    - cache_params 纳入 fbxhash（不同 FBX 是不同缓存键）；
+    - /convert 时把 key 记录进 STATUS[job]；
+    - /repair 成功后把修补后的 outdir 回写该缓存，result 带 fbx_repaired:true；
+    - 前端据此跳过重复修补。
+  · 重启服务生效。
+
+验证：
+  · 第1轮：转换未命中 → 修补成功 → 回写缓存（fbx_repaired=true）。
+  · 第2轮：cached=true + fbx_repaired=true + 0.0 秒（0.3s wall），跳过修补。
+  · py_compile + node --check 通过。
+
+备注：
+  · 不同 FBX 内容视为不同缓存条目（哈希区分），不会误用别人的修补结果。
+  · 关闭缓存时行为不变（照常转换+修补，只是不回写）。
+
+
+
+v3.6.2　2026-12-21
+----------------------------------------------------------------
+类型：改进 · 预览加载遮罩 + 转码队列行高压缩
+
+问题背景：
+  用户反馈两点：① 预览切换模型时只有底部状态栏提示，3D 区域还残留上一个
+  模型，体验差；② 转码队列每行太高，尤其附加 FBX 后行高突然变高，滚动多。
+
+改动明细：
+  · preview/index.html：
+    - viewport 内新增 #loadOverlay：backdrop-filter blur(9px) 虚化旧画面 +
+      半透明遮罩 + 卡片（旋转环、标题、文件名、进度条、百分比）。
+  · preview/js/app.js：
+    - 新增 loadOverlayShow/Progress/Hide 三个函数。
+    - loadFromConverterService：开头显示遮罩，按 /chunk 的 X-Total-Size 与
+      off 计算真实下载百分比（0-92%），解析阶段 96-100%，完成隐藏。
+    - loadFile（本地文件/zip）：显示遮罩 + 30% 起始进度；解析阶段 96%。
+    - onModelLoaded 开头隐藏遮罩；parseModel/loadZip/资源失败 catch 均隐藏，
+      避免失败时遮罩卡住。
+  · web/convert.html：
+    - 队列行从 3 列竖排改为 6 列紧凑单行网格：序号 | 模型名+大小 | 进度条+
+      阶段 | 状态 | FBX | 操作；行高 min-height 44px（原约 100px+）。
+    - FBX 固定占位：未附加显示"+ FBX"按钮，附加后同一格显示文件名（点击
+      更换）+ ✕ 移除，高度恒定，不再撑高行。
+    - 完成后的下载/预览按钮移入独立的 .qres-row 结果行（跨列、横向排布）。
+    - gap 从 10px 压到 6px，整体滚动大幅减少。
+  · 纯前端改动（预览 + 转码页），刷新即生效，无需重启服务。
+
+验证方式：
+  · node --check(app.js) 与 node --check(convert.html script) 通过。
+  · 关键元素/CSS 静态检查齐全（loadOverlay、qfbxcell、qres-row、6列网格）。
+  · 预览进度为真实分块下载百分比（来自 /chunk 的 X-Total-Size）。
+
+
+
+v3.6.1b　2026-12-21
+----------------------------------------------------------------
+类型：修复 · 并行转换时 job 号撞车导致"退出码 1"
+
+问题现象：
+  用户批量转换多个模型，B4-给排水(1).rvt 报"转换失败（退出码 1）"。
+  取证任务目录发现：job_1797817273071 里同时有 B4-给排水 和 B4-通风
+  两个源文件——并行请求用了同一个 job 目录。
+
+根因：
+  v3.6.0 把 job 号改成 `job_{毫秒时间戳}_{pid}`。并行请求在同一毫秒发起、
+  同一进程 pid 相同 → job 号完全相同 → 多个模型写进同一个目录 →
+  引擎发现输出目录已存在 → 退出码 1。之前单文件/低并发时不暴露。
+
+修复：
+  · server.py：新增 new_job_id()——毫秒时间戳 + pid + 线程安全自增序号
+    （JOB_SEQ + JOB_SEQ_LOCK），保证同毫秒并发也唯一；
+    /convert 里 job = new_job_id() 替换原拼接。
+  · 纯后端改动，重启服务生效；node 无需改。
+
+验证方式：
+  · py_compile 通过；重启后两个模型并行转换，job 号各不相同、均成功。
+  · 任务目录每个 job 只含一个源文件。
+
+
+
+v3.6.1a　2026-12-21
+----------------------------------------------------------------
+类型：微调 · 多模型转换后不自动跳预览，按需点各行「在线预览」
+
+  原逻辑：转换完成即自动打开第一个成功模型的预览——多模型时会莫名跳到
+  某个模型，用户无法选择。改为：仅单个模型自动预览；多模型转换完成后
+  状态栏提示"点各行的「在线预览」按需查看"，由用户点哪行跳哪个。
+  · web/convert.html：go handler 加 single 判断，armPreview 仅单模型调用；
+    完成分支仅 single 时自动 openPreview；checkbox 文案改"完成后自动预览（仅单个模型）"。
+  · 纯前端改动，刷新即生效，无需重启服务。node --check 通过。
+
+
+
+v3.6.1　2026-12-21
+----------------------------------------------------------------
+类型：改进 · 转码页改为队列列表，FBX 逐行绑定 + 真实阶段进度
+
+问题背景：
+  v3.6.0 加了多模型并行，但仍沿用"全局一个 FBX 拖放区 + 结果区堆叠"，
+  多模型时 FBX 无法对应到具体模型，且看不到每行进度。用户指出应改为
+  列表形式，每行一个模型处理实例，FBX 按行绑定、进度可见。
+
+改动明细：
+  · server.py：
+    - 新增 STATUS 状态表 + status_set/status_get；/status?job=... 供前端轮询阶段。
+    - /convert 埋点：uploading → queued → converting → post → done/failed；
+      /repair 埋点：repair → done/failed。每阶段带 phase_label 中文说明。
+    - 支持 cache=0 前端开关（关闭时不查缓存也不写缓存）。
+    - job 号加 pid 后缀，避免并行时毫秒时间戳撞号。
+  · web/convert.html（整体重构为队列 UI）：
+    - 拖入模型后生成队列列表，每行 = 一个模型实例；可移除、清空、清除已完成。
+    - 每行独立显示：状态徽章、阶段进度条（uploading 5%→converting 20%→
+      post 82%→repair 92%→done 100%）、阶段文字、用时、缓存命中标记。
+    - FBX 从全局挪到每行：每行「+ 附加 FBX」按钮独立选文件，转换后只对
+      该行调用 /repair，不影响其它行。
+    - 每行独立结果区：下载各输出文件、在线预览；结果按行展示不混淆。
+    - 参数区（预设/外观/精度/范围/开关）保留，标注"对所有模型生效"；
+      新增「复用缓存」开关。
+    - 进度来源：前端 fetch 完成后读 /status 轮询阶段（引擎为黑盒，
+      阶段进度为上传/排队/解析/后处理/修补，非引擎内部百分比）。
+  · 备份：web/_convert_backup_v360.html（v3.6.0 版本，可回退）。
+  · README.txt 版本号 v3.6.0 → v3.6.1。
+
+验证方式：
+  · py_compile(server.py) 与 node --check(convert.html script) 通过。
+  · /health 正常；/status 实测看到 converting → post → done 阶段流转。
+  · 逐行 FBX 修补链路：带 FBX 的行调用 /repair 成功、状态 done。
+  · 页面关键元素齐全（queue/qcount/clearDone/clearAll/optCache/pollStatus）。
+
+备注：
+  · 引擎内部无进度回调，阶段进度是服务端在关键节点埋点得到，非引擎百分比。
+  · 缓存命中时直接 done，进度条瞬间到 100%。
+
+
+
+v3.6.0　2026-12-21
+----------------------------------------------------------------
+类型：新增 · 转码缓存复用 + 多模型并行（降转码总时长）
+
+问题背景：
+  用户问能否用 GPU 加速转码。实测取证：引擎 RVT 解析+几何三角化
+  占 120 秒（98%），后处理（属性0.57s/系统1.77s/分组<0.01s/减面1.9s）
+  合计约 4 秒（3%）；引擎是闭源二进制，帮助与文档零 GPU/多线程参数，
+  无法从外部挂 GPU。遂改为两个不依赖硬件的加速方向。
+
+改动明细：
+  · server.py：
+    - 新增磁盘缓存：CACHE = %TEMP%/rvt2glb-cache（独立于 WORK，重启不丢）。
+      缓存键 = 文件 SHA256 + 转码参数(appearance/tess/gltf/optimize/meponly)
+      + 引擎文件指纹(大小+mtime)；命中直接复制已处理好的 out 到新 job，
+      跳过引擎解析，elapsed=0、cached=true。最多 12 条，按时间 LRU 淘汰。
+    - /health 暴露 cache/cache_max/parallel 字段。
+    - 引擎调用纳入信号量 CONVERT_SEM（上限 MAX_PARALLEL = min(4, CPU核数-1)），
+      多个 /convert 请求并行执行且不会吃满内存。
+  · web/convert.html：
+    - 文件输入支持多选（multiple）；拖放/选择收集全部有效 .rvt/.rfa。
+    - 转换逻辑抽成 convertOne(f,idx,total)，主线程 Promise.all 并发发起全部；
+      FBX 修补仅单文件生效。结果区按文件分组累积展示（.stat-group-title）。
+    - 状态栏显示"全部完成 X/Y · N 个命中缓存"；日志标注 [i/n] 与缓存命中。
+  · README.txt 版本号 v3.5.12 → v3.6.0。
+
+验证方式：
+  · py_compile(server.py) 与 node --check(convert.html script) 通过。
+  · /health 返回 cache=0/cache_max=12/parallel=4。
+  · 同模型连转两次：第一次建缓存走引擎，第二次应 cached=true、耗时≈0。
+  · 多模型并发：全部并发发起，服务端信号量限流，结果互不串。
+  · 缓存命中后 GLB 属性与首次完全一致（复用同一份 out）。
+
+备注：
+  · 引擎无 GPU 接口，未做伪 GPU 优化；真正降时长靠缓存复用（重复场景近 0 秒）
+    与并行（批量场景吃满多核）。
+  · 缓存目录在系统临时目录，清理临时文件会清掉缓存，不影响正确性只影响命中率。
+
+
+
+v3.5.12　2026-12-19
+----------------------------------------------------------------
+类型：修复 · Revit 原生系统字段被 IFC 覆盖 + 引擎字段重命名还原
+
+问题背景：
+  用户对比 element_4900392：Revit「编辑类型」文字组 4 项、「属性面板」
+  文字组 8 项（3 项有值），而转码后文字组只有 4 项且内容对不上。
+  取证 properties.jsonl / elements.csv / final.glb 后确认三层原因：
+  1. Revit 同一分组「文字」(ParamDef.m_groupElemId=-5000123) 下有两套
+    作用域：类型参数（编辑类型对话框 4 项）+ 实例参数（属性面板 8 项），
+    引擎只导出有值参数——空值 4 项连 CSV 列都没有，转码拿不到。
+  2. inject_systems 把 IFC 系统值直接写进 zh["系统名称"]/["系统类型"]/
+     ["系统分类"]，覆盖了 CSV 里 Revit 原生的"系统类型=喷淋"（变成
+    "喷淋给水（主管）"），并把 IFC 的"ZP 1"塞进"系统名称"。
+  3. 引擎把 Revit 字段重命名："系统名称"→CSV"楼层"、"查找名称"→
+    "查找表名称"；"系统类型"有两个 ParamDef 定义，parse 取到
+    -5000100(标识数据) 而非属性面板实际所在的 -5000123(文字)。
+
+用户决策：
+  空值字段不补；按「字段还原 + 有值全留」口径——文字组 = 专业、
+  系统名称(B1F)、系统类型(喷淋 Revit 原值)、国标编码、连接方式，
+  IFC 系统字段保留在「转换信息」组并改名避免重复。
+
+改动明细：
+  · bin/inject_props.py inject_systems()：IFC 系统三字段改写为
+    zh/rp 的 IFC系统名称 / IFC系统类型 / IFC系统分类（英文 IFC System
+    Name/Type/Classification），不再覆盖 Revit 原生三字段。
+    extras.mep_system* 三个字段不变，着色链路不受影响。
+  · bin/param_groups.py：
+    - DERIVED_FIELDS 移除原生系统名称/系统类型/系统分类，加入 IFC 前缀三字段
+      （归「转换信息」组）；
+    - 新增 DISPLAY_RENAME：楼层→系统名称、查找表名称→查找名称（只改显示名，
+      分组仍按原始字段 ParamDef 判定）；
+    - 新增 FORCE_GROUP：系统类型→文字（多 ParamDef 时以属性面板实际组为准）；
+    - split_by_groups() 应用上述覆盖与显示名还原。
+  · README.txt 版本号 v3.5.11 → v3.5.12。
+
+验证方式：
+  · 离线模拟：4900392 文字组 = 专业/国标编码/系统名称=B1F/系统类型=喷淋/
+    连接方式；转换信息组 = IFC系统名称=ZP 1/IFC系统类型=喷淋给水（主管）/
+    IFC系统分类=给水。无重复、无空值字段。
+  · py_compile 通过；重启服务后走完整转换链路重转车库机电模型，
+    检查 4900392 的 GLB extras（见下）。
+
+
+
+v3.5.11　2026-12-19
+----------------------------------------------------------------
+类型：新增 · 用 Revit 原生参数分组（m_groupElemId）自动分类
+
+问题背景：
+  用户指出：自定义字段（如项目信息里加的"公司名称"，参数类型=文字）在不同
+  建模人员的项目里内容千差万别，靠 field_groups.json 配置或字段名映射表
+  无法实现分组，要求找到层级规律。
+
+根因与规律发现：
+  引擎 --properties 导出的 properties.jsonl 里，每个参数定义对象（ParamDef*）
+  都带 ParamDef.m_groupElemId —— 这是 Revit 属性面板一级目录
+  （约束/图形/文字/机械/尺寸标注…）的权威内置分组 ID，不依赖字段名猜测。
+  实测该模型 1643 个参数分组映射，如：
+    -5000123(文字)：专业/从属系统/公司名称/工程负责人/制图人
+    -5000101(尺寸标注)：宽度/高度/直径
+    -5000105(材质和装饰)：各种材质
+    -5000113(机械)：介质温度/压降/风量
+  用户的项目信息"公司名称"正是 -5000123→文字。
+
+改动明细：
+  · 新增 bin/param_groups.py：
+    - GROUP_ID_NAMES：Revit 内置分组 ID→中文名（权威)；
+    - parse_param_groups(jsonl)：解析 properties.jsonl 建"参数名→Revit 分组"映射；
+    - split_by_groups(flat, map)：按原生分组重组属性；
+    - DERIVED_FIELDS：引擎派生字段（IfcClass/系统名称/面积来源等）归"转换信息"组；
+    - FIELD_ALIASES + BUILTIN_GROUP_FALLBACK：引擎重命名/内置字段兜底分组。
+  · server.py：
+    - 转换默认加 --properties（导出 properties.jsonl，分组数据源）；
+    - 新增 apply_param_groups()：转码后按原生分组重组 GLB extras.revit_properties_grouped；
+    - 转换流程与 repair 流程均调用。
+  · preview/js/app.js：若 GLB 的 grouped 键已是 Revit 原生分组则直接用（不再按字段名
+    重排）；旧模型仍走 groupByRevitSection 兼容；支持 ORDER 外新分组（视图/电气等）。
+
+验证方式：
+  重启服务+重转模型，4826739 实测分组：
+    约束(1): 标高B1；文字(6): 公司名称=中恒数网/专业/压力系统/材质类型/楼层/风管厚度；
+    尺寸标注(3): 面积1.16m²/体积/净表面积；标识数据(2): 类别/类型名称；
+    转换信息(17): IfcClass/面积来源/体积来源/系统类型；其他(2)。
+  浏览器 ?sel=4826739 显示与 GLB 一致。py_compile/node --check 通过。
+
+效果：
+  任何建模人员在 Revit 加的自定义参数（含项目信息参数），只要参数定义在 RVT 里，
+  都能按 Revit 原生分组自动归类，无需配置文件、无需改代码。
+
+v3.5.10　2026-12-19
+----------------------------------------------------------------
+类型：新增 · 自定义字段分组配置（field_groups.json）
+
+问题背景：
+  用户在新模型给 4826739 在 Revit「文字」分组下加了自定义属性"公司名称"，
+  转码后该字段归到了"其他"。用户指出：自定义字段是灵活添加的，
+  没法靠硬编码映射表规则实现分组。
+
+根因：
+  REVIT_SECTIONS 是代码里写死的字段→分组映射，新增字段（公司名称）不在表里，
+  groupByRevitSection 就归到"其他"。
+
+改动明细（纯前端配置化，无需重转/重启）：
+  · 新增 preview/field_groups.json：
+    {"字段分组": {"公司名称": "文字"}}，带 _说明/_用法 注释。
+    字段名支持包含匹配；分组名可为内置分组或任意新分组名。
+  · preview/js/app.js：
+    - 新增 loadFieldGroupsConfig()：用现有 getJson 加载 field_groups.json，
+      把"字段分组"合并进 REVIT_SECTIONS；新分组名自动插入"其他"之前；
+    - DOMContentLoaded 里调用（与颜色配置并行加载，属性面板在点选时才渲染，时序安全）。
+
+验证方式：
+  新模型转码（job_1797667948151）后 ?sel=4826739 实测：
+  属性面板"文字（4）"组显示 专业/系统类型/楼层/公司名称=中恒数网，
+  不再进"其他"。node --check / json 校验通过。
+
+用法：
+  以后在 Revit 加任意自定义属性，只需编辑 preview/field_groups.json
+  添加一行 "字段名": "分组名"，刷新浏览器即生效，不用改代码/重转模型。
+
+v3.5.9　2026-12-19
+----------------------------------------------------------------
+类型：修复 · 多 primitive 构件子 mesh 缺 BIM 属性（WEB3D 复用关键）
+
+问题背景：
+  用户反馈构件 mesh_635_3 缺 BIM 属性，随后给出 element_4782519。
+  查证：4782519 在 GLB 里有 32 个属性、前端也能正常显示，但它的 mesh 索引
+  是 635、有 7 个 primitive。GLTFLoader 加载多 primitive mesh 时会拆成
+  mesh_635、mesh_635_1..6 多个 Three.js Mesh，只有第一个继承 node.extras，
+  其余 6 个无属性 —— 这就是 mesh_635_3 缺属性的根因。
+  全模型 1865 个多 primitive 构件受影响。
+
+根因：
+  glTF 规范里一个 mesh 可含多个 primitive，但 three.js GLTFLoader 把每个
+  primitive 生成为独立 Mesh 对象，且只有第一个拿 node.extras。
+  只靠前端补属性无法让 WEB3D 等其他查看器复用 GLB 时得到完整属性。
+
+改动明细：
+  · bin/inject_props.py：新增 split_multiprimitives(doc)——在 GLB 数据层
+    把多 primitive mesh 拆成独立 node：原 mesh 只留第一个 primitive，
+    其余每个 primitive 建新 mesh + 新 node（浅拷贝原 node 的 extras/transform，
+    name 加 _pN 后缀），并加入 scene.nodes。几何数据不重复（共享 accessor）。
+    inject() 序列化前调用。
+  · preview/js/app.js：onModelLoaded 里增加兼容逻辑——若子 mesh 无 element_id
+    但父节点有，则继承 element_id/revit_properties/zh/grouped/mep_system 等
+    （兼容旧 GLB；新 GLB 因已拆分不会触发）。
+  · 改后重启服务（PID 50336→新），重转车库模型。
+
+验证方式：
+  新 GLB 实测：节点/mesh 各 11817（原 9684），多 primitive mesh = 0，
+  无 element_id 节点 = 0；element_4782519 有 7 个节点
+  （原名 + _p1.._p6），每个都带 32 个 BIM 属性且各 1 个 primitive。
+  浏览器 ?sel=4782519 显示正常、着色正常。
+  任意标准 glTF 加载器打开新 GLB，每个 Mesh 都有完整 BIM 属性。
+
+v3.5.8　2026-12-19
+----------------------------------------------------------------
+类型：变更 · 单位换算下沉到转码层（写进 GLB 数据本身）
+
+问题背景：
+  用户明确：转码后的 GLB 要直接给 WEB3D 复用，属性必须按预览展示的正确内容
+  存储，不能依赖 BIMGO 前端临时换算（v3.5.7 只在前端显示层转，GLB 里仍是
+  1.5708 弧度 / 0.4921 英尺）。
+
+根因：
+  inject_props.py 的 readable(convert) 只对 JSONL 源换算，CSV 源（服务转换）
+  convert_units=False 原样保留；LENGTH_KEYS 是英文键而 CSV 是中文键；
+  角度从未做弧度→度。
+
+改动明细：
+  · bin/inject_props.py：
+    - 新增 display_value(key,value) / display_units(props)：
+      角度弧度×180/π→度、长度关键词×304.8→mm、面积ft²×0.092903→m²；
+      幂等（已带单位后缀/非纯数字原样），ID 类字段（ElementId/类别ID）不受影响；
+      支持分组结构递归。
+    - inject()：写入 revit_properties / revit_properties_zh 前对副本调用 display_units。
+    - inject_systems()：identity 分组属性写入时逐字段 display_value（中英文扁平+分组同步）。
+  · 前端 pmFieldVal（v3.5.7）保留作旧模型兼容——已带单位的值原样显示，不重复换算。
+  · 改后重启服务（PID 55540→新），重转车库模型。
+
+验证方式：
+  GLB 数据层实测 4788145：角度='90.0°'、角度参照='45.0°'、公称直径='150.0 mm'、
+  管件外径='165.0 mm'、卡箍长度='51.0 mm'、卡箍外径='190.0 mm'、
+  卡箍总宽度='260.0 mm'、中心至端面='130.0 mm'；英文键同步；
+  分组结构 revit_properties_grouped 内值也已换算；介质温度/ID 类不受影响。
+  浏览器预览显示与 GLB 存储值一致，无重复换算。py_compile/node --check 通过。
+
+效果：
+  GLB 自带正确显示值，任意 WEB3D 查看器直接读 extras 即为 mm/度，不依赖 BIMGO。
+
+v3.5.7　2026-12-19
+----------------------------------------------------------------
+类型：修复 · BIM 属性数值单位换算（角度/长度/面积）
+
+问题背景：
+  用户指出"实例参数里的角度 Revit 是 90°，GLB 里对不上，其他数字类型也对不上"。
+  实测 4788145：角度=1.570796326794895（弧度=90°）、公称直径=0.4921259842519685
+  （英尺×304.8=150mm）、卡箍长度=0.1673（×304.8=51mm）等全部是 Revit 内部单位。
+
+根因：
+  inject_props.py 的 readable(convert) 只在 JSONL 源做换算，CSV 源（服务转换走这条）
+  convert_units=False 直接原样保留；且 LENGTH_KEYS 是英文键，而 CSV 键是中文
+  （"公称直径""卡箍长度"），即使开启也匹配不上。角度从未做弧度→度换算。
+
+改动明细（纯前端显示层，不动 GLB 原始数据、不需重转/重启）：
+  · preview/js/app.js：
+    - 新增 pmFieldVal(key, value)：按字段名识别单位并换算——
+      角度类（角度/角度参照）弧度×180/π→度；
+      长度类（含直径/半径/长度/宽度/高度/外径/厚度/偏移/端面/端点/距离/卡箍/公称/
+      管件/套管/法兰/延伸/中心至/尺寸/间距/深度等关键词）英尺×304.8→mm；
+      面积类 ft²×0.092903→m²；非数字/已带单位后缀的字符串原样显示。
+    - 属性面板分组渲染与完整属性弹窗 BIM tab 改用 pmFieldVal(k, fields[k])。
+  · GLB 保留原始值（数据保真），换算只在展示层，不影响着色/维度/导出。
+
+验证方式：
+  ?sel=4788145 浏览器实测：角度 90°、角度参照 45°、公称直径 150mm、
+  管件外径 165mm、卡箍长度 51mm、卡箍外径 190mm、卡箍总宽度 260mm、
+  中心至端面 130mm——与 Revit 截图完全一致；介质温度/注释比例等非长度字段不受影响。
+  node --check 通过。
+
+说明：
+  介质温度 Revit 显示 -273.15℃ 而 GLB 是 0，这是 Revit 内部"未设置"表示，
+  非单位问题，保持原样避免误转换。
+
+v3.5.6　2026-12-19
+----------------------------------------------------------------
+类型：变更 · 属性面板按 Revit 标准分组重建（同名字段分属多组）
+
+问题背景：
+  用户指出 v3.5.5 的分组"不太对"：Revit 属性面板里灰色底纹是一级目录
+  （约束/图形/文字/材质和装饰/尺寸标注/机械/机械-流量/标识数据/绝缘层），
+  白色底纹是二级字段；且"系统类型"同时出现在文字组和机械组，
+  要能区分、分别存储展示。用户选择"先按字段名重建分组"。
+
+根因：
+  引擎未导出 Revit 原生分组名（约束/机械/文字等在所有数据源里搜不到），
+  v3.5.5 用 IFC 参数集名（身份信息/实例参数）作分组，与 Revit 面板结构不符。
+  另：解码 IFC 中文转义后确认 4788145 只有 34 个字段（身份15+实例19），
+  机械组的系统分类/系统缩写/压降/压力等级/损失方法等引擎对该构件确实没导出值
+  （压降122个/压力等级139个其他构件有，此构件无）。
+
+改动明细（纯前端，无需重转模型/重启服务）：
+  · preview/js/app.js：
+    - 新增 REVIT_SECTIONS 字段→分组映射（一个字段可属多个组，如"系统类型"
+      同时在文字/机械）与 REVIT_SECTION_ORDER 分组顺序；
+    - 新增 groupByRevitSection(flatFields)：把字段按 Revit 标准分组重排，
+      同名字段在多组各出现一次；
+    - showProperties：把 revit_properties_grouped 拍平后按 Revit 分组展示；
+      完整属性弹窗 renderFullProps 的 BIM tab 同样按 Revit 分组展示。
+  · 分组：约束/图形/文字/材质和装饰/尺寸标注/机械/机械-流量/标识数据/其他。
+
+验证方式：
+  浏览器 ?sel=4788145 实测：属性面板显示"BIM 属性·Revit 分组（36）"，
+  分组为 约束(3)/文字(3)/尺寸标注(14)/机械(2)/标识数据(13)…
+  "系统类型 压力废水"在文字组和机械组分别显示，未混。
+  node --check 通过。
+
+说明：
+  机械组字段偏少（仅系统类型/介质温度）是因引擎对该构件未导出其余值，
+  非分组逻辑问题；要补齐需 Revit 端 Dynamo/API 导出显示值（未做）。
+
+v3.5.5　2026-12-19
+----------------------------------------------------------------
+类型：新增 · IFC Revit_* 分组属性补注入 + 两级分组展示
+
+问题背景：
+  用户提供车库机电模型.rvt（58MB，45190 元素/9684 网格），反馈
+  element_4788145（mesh_961）在 Revit 属性面板里的字段（创建的阶段、
+  材质、系统分类、压降等）在 GLB 里缺失，且要求"两级结构、同名字段
+  在不同分组要分别存储，不能混"。
+
+根因诊断（三数据源全链路追踪）：
+  · elements.csv 有 658 列参数名，但每个构件只有约 30 个有值——引擎只导出
+    "保存值"，排除公式值/继承值/类型库表值/显示格式（IFC Pset 描述与
+    summary.limitations 明确写："effective values are not evaluated"）。
+    截图里大多数字段（材质/系统分类/压降/隔热层等）是 Revit 计算值或
+    类型参数，引擎读不到，CSV/IFC 里都没有。
+  · 但 IFC 的 Revit_* 属性集（Revit_Identity / Revit_Parameters /
+    FamilyCache / FormulaCache）里藏了一批有值字段（如 PhaseCreated=新构造），
+    CSV 没有，我们之前也没注入——这是能补的部分。
+  · 引擎未导出 Revit 属性面板的原生分组名（文字/机械/约束等），
+    IFC 里搜不到；改用 IFC 参数集名作为两级分组的第一级。
+
+改动明细：
+  · bin/ifc_systems.py：新增 parse_ifc_identity(path)，从 IFC 的 Revit_*
+    属性集提取属性，返回 {GlobalId: {分组名: {字段: 值}}}；
+    分组映射 Revit_Parameters→实例参数、Revit_Identity→身份信息、
+    FamilyCache→类型参数、FormulaCache→公式参数、Pset_*→对应中文名。
+    修复 IFCPROPERTYSET 参数索引（属性列表在 parts[4] 非 parts[3]）。
+  · bin/inject_props.py：inject_systems 加 identity_map 参数，对所有构件
+    （不依赖系统归属）写入 extras.revit_properties_grouped 分组结构；
+    同时把字段补进扁平 revit_properties_zh/en（不覆盖 CSV 已有值）；
+    新增 IDENTITY_ZH_TO_EN 映射。
+  · server.py：apply_systems 调用 parse_ifc_identity 并传给 inject_systems；
+    新增 import。改后已重启服务（PID 变更）。
+  · preview/js/app.js：showProperties 若存在 revit_properties_grouped 则按组
+    渲染（每组 prop-group 标题 + 组内字段分行）；完整属性弹窗 collectFullProps
+    新增 d.bimGrouped，renderFullProps 的 BIM tab 按组展示 + 其他属性分组；
+    新增 ?sel=element_id 参数按 ID 自动选中并聚焦构件（便于核对属性）。
+  · preview/index.html：新增 .prop-group 样式（分组标题带青色左边框）。
+
+验证方式：
+  重启服务后重转车库模型：101 系统/8299 命中；4788145 的 GLB 有
+  revit_properties_grouped 两组（身份信息 15 字段 + 实例参数 19 字段），
+  扁平版补上"创建的阶段=新构造"。
+  浏览器 ?sel=4788145 实测：属性面板显示"BIM 属性·分组(34)"，
+  身份信息组含 创建的阶段=新构造、实例参数组含 系统类型=压力废水，
+  两级分组正常展示、同名字段分离。node --check / py_compile 全过。
+
+说明：
+  截图里其余字段（材质/系统分类/压降/隔热层/套管类型等）引擎确实读不到，
+  要补齐只能走 Revit 端 Dynamo/API 导出显示值 CSV 再注入（未做，待用户决定）。
+
+v3.5.4　2026-12-19
+----------------------------------------------------------------
+类型：新增 · 握把显隐 + 浮层拖拽 + 复位按钮
+
+问题背景：
+  用户要求：① 弹出方向舵后，舵轮上的黑点（橡胶握把）隐藏，只在半隐藏时显示；
+  ② 功能按钮弹出的浮层支持拖拽；③ 增加复位按钮。
+
+改动明细：
+  · preview/css/helm.css：橡胶握把 .grip/.grip-rib 加 opacity 过渡；
+    #dock.helm 时 opacity:0（完整弹出后淡出让位给发光按钮），半隐藏态显示。
+  · preview/index.html：
+    - .flyout h3 加 cursor:move / user-select:none / touch-action:none（可拖标题栏）；
+    - 新增 .fly-reset 复位按钮样式 + .flyout.dragging（拖拽中去掉 transition）；
+    - body.flyout-dragging #canvas3d { pointer-events:none }（拖拽时不误转模型）；
+    - .flyout transform 改用 CSS 变量 --fdx/--fdy 叠加位移，复位/切换 open 互不干扰。
+  · preview/js/dock.js：
+    - 新增 initFlyoutDrag(flyouts)：每个浮层标题栏动态插入 ⟲ 复位按钮（在 ✕ 前）；
+      pointerdown/move/up 实现拖拽（偏移量写入 --fdx/--fdy，setPointerCapture），
+      拖拽期间给 body 加 flyout-dragging 并 stopPropagation 防误触 3D；
+      复位按钮点击 dx=dy=0 回默认居中。
+    - initDock 末尾调用 initFlyoutDrag。
+
+验证方式：
+  浏览器实测：半隐藏态舵轮露出黑色橡胶握把；完整展开后握把淡出、发光按钮压在轮圈上；
+  浮层标题栏可拖动（截图确认浮层从底部移到右上）、标题栏有 ⟲ 复位按钮；
+  拖拽代码加 stopPropagation + canvas pointer-events:none 防误转模型。
+  node --check dock.js/app.js 通过。
+
+v3.5.3　2026-12-19
+----------------------------------------------------------------
+类型：修复（舵轮按钮位置 + 鼠标展开边界）
+
+问题背景：
+  用户反馈 v3.5.2 的 8 个发光按钮漂浮在舵轮上方（未压在轮圈上），
+  且鼠标展开/半隐藏的触发边界不对；要求按钮压在轮圈上，
+  触发边界以「舵轮完整弹出后的上边缘」为限，超出后半月隐藏。
+
+根因：
+  · 按钮容器 .helm-tools 原是 #dock 直接子元素，其 left:50%/top:50%
+    基准点落在 dock 中心 (y≈125)，而 SVG 舵轮圆心在 (200,200)
+    （helm-dial 内 y=200），两者差约 105px → 按钮整体漂浮在轮圈上方。
+  · 触发边界原用固定 150px，与舵轮实际展开高度（220px）不匹配。
+
+改动明细：
+  · preview/index.html：把 .helm-tools（8 按钮）从 #dock 下层移入 .helm-dial
+    内部（SVG 之后），使其坐标系与 SVG 一致。
+  · preview/css/helm.css：按钮基准点 top:50% → top:90.9%
+    （=SVG 圆心 y200 / dial 高 220），按钮中心精确落在圆心。
+  · preview/js/dock.js：
+    - 按钮半径 --r 158→160px（外环 r168、碳纤维环 r148，按钮压在环带上），
+      角度 -82°~+82° 上半弧均匀分布；
+    - 新增 expandedZone() = dial 实际高 + dock bottom(6) + 容差(10)，
+      即舵轮完整弹出后的上边缘到视口底距离；
+    - onMove 改为 r.bottom - e.clientY < expandedZone()：鼠标在弹出上边缘内
+      保持展开，超出（移到上方）则半隐藏。
+
+验证方式：
+  浏览器 title 诊断实测：鼠标在底部 dist=80 < zone=236 → on=true（展开）；
+  移到顶部 dist=1030 > zone=236 → on=false（半隐藏）。边界逻辑正确。
+  宽视口截图确认 8 按钮整齐压在钛金属轮圈上、两侧仪表台正常。
+  node --check dock.js/app.js 通过。
+
+v3.5.2　2026-12-19
+----------------------------------------------------------------
+类型：新增 · 底部船舵控制台精细重设计
+
+问题背景：
+  用户要求把底部方向舵好好设计：拉丝钛金属 + 哑光碳纤维 + 防滑橡胶握把，
+  轮辐与外圈扇形弧面排布一圈发光圆形功能按钮；舵轮两侧像仪表台展示
+  顶点/面数统计与实时帧率折线图；界面边缘带精密工业刻度尺纹理。
+  注意：不改动刚还原的 v3.3 整体玻璃拟态风格，只重做底部视觉层。
+
+改动明细：
+  · 新增 preview/css/helm.css（独立样式，方便回退，不动 glass.css）：
+    - 边缘工业刻度尺（.edge-ruler 四边 repeating-linear-gradient 刻度 + 四角定位标记）
+    - #dock 重做：中央舵轮 + 左右两块仪表台（.helm-instrument）
+    - 舵轮 SVG 渐变：拉丝钛金属 rim-titanium（多 stop 线性渐变）、
+      哑光碳纤维 rim-carbon（斜纹 pattern）、滚花中心毂 hub-knurl（knurl pattern）、
+      橡胶握把 grip + 防滑纹 grip-rib、发光刻度底弧 rim-glow
+    - 8 个发光圆形按钮 .helm-tools .icon-btn 沿弧面排布，选中态警示橙/青色背光
+    - 仪表台：几何统计栅格 + FPS 折线（.ins-chart .line/.area）
+  · preview/index.html：引入 helm.css；#main 加边缘刻度尺层；删除旧内联舵轮样式；
+    #dock 重写为「左仪表台(几何统计) + 中央 SVG 舵轮 + 右仪表台(FPS折线) + 按钮容器」，
+    全部控件 ID 与 data-fly 保留（app.js 绑定不变）。
+  · preview/js/dock.js：initHelm 重写——生成 18 刻度 + 7 根钛金属轮辐(高光) + 末端橡胶握把(防滑纹)，
+    8 按钮沿上半弧 -80°~+80° 均匀分布（--a/--r），鼠标距底 150px 展开。
+  · preview/js/app.js：新增 updateFpsChart()（FPS 折线，取 v3.5 已验证逻辑）；
+    showStats 填充 insVerts/insFaces/insObjs/insCalls；animate 每帧采样 FPS、每 20 帧刷新折线。
+
+验证方式：
+  8765 服务转 B4-通风防排烟(3)，浏览器实测：舵轮展开显示拉丝钛金属外环、
+  碳纤维内环、橡胶握把、滚花毂、7 轮辐、8 发光按钮、中央 "3,825 OBJ" 读数；
+  仪表台实测填充几何统计（Vertices/Faces/Objects/DrawCalls）与 FPS 折线实时波形；
+  四边刻度尺与四角标记正常。node --check 通过。
+  注：窄屏(≤720px)隐藏仪表台避免与舵轮重叠；用户为 4K 宽屏，仪表台正常显示。
+
+v3.5.1　2026-12-19
+----------------------------------------------------------------
+类型：回退（撤销 v3.4 / v3.5 的前端 UI 改造）
+
+问题背景：
+  用户反馈 v3.4（邮轮驾驶舱 / 动态海面）与 v3.5（工业深灰引擎 UI）
+  两版界面"完全没法看了"，要求把前端 UI 效果还原到 12-18（v3.3）的状态。
+
+改动明细：
+  从本会话 file-history 备份（v3.4 首次改动 12-19 10:22:41 之前的快照）
+  精确还原 v3.3 完成态的三个文件：
+  · preview/index.html  ← 备份 9f0a4f371c013f19@v24（v3.3：半圆刻度舵轮+左右面板+维度视图）
+  · preview/js/app.js   ← 备份 dcf2477186278d49@v88（v3.3：无 bridge-mode、无 fps 采样、无 PBR 调节）
+  · preview/js/dock.js  ← 备份 6a72554069630bfc@v9（v3.3：鼠标靠近底部升起半圆舵轮）
+  · preview/css/glass.css 校验与 v3.3 备份一致，未改动。
+  · preview/css/bridge.css（v3.4 才引入）移入 preview/_backup_v34_v35/ 归档，
+    未直接删除，日后想恢复这两天风格可从此处取回。
+  · 注：转码功能相关改动（v2.x 系列：系统着色 / 属性注入 / 维度视图 / 性能优化）
+    全部保留，本次仅回退 v3.4/v3.5 的视觉层。
+
+验证方式：
+  重启不需（静态文件实时读取）。8765 服务转 B4-通风防排烟(3)，
+  浏览器实测：模型正常加载、黄蓝风管着色正确；鼠标移到底部展开的舵轮为
+  v3.3 形态（青色半圆刻度盘 + 中央 "3,825 OBJ" 读数 + 两侧弧形工具按钮）。
+  node --check app.js / dock.js 通过。
+
+备注：
+  v3.4 / v3.5 的 UI 尝试已归档于 preview/_backup_v34_v35/（bridge.css）；
+  index.html/app.js/dock.js 的 v3.4-v3.5 版本仍可从 file-history 备份取回。
+
+v3.5　2026-12-19
+----------------------------------------------------------------
+类型：改版（工业深灰 3D 引擎 UI，替代海景驾驶舱）
+
+背景
+  用户先要九宫格效果图选方向，随后给出详细规格：工业级 3D
+  GLB/BIM 预览引擎，深炭灰 #181A1F~#24272E + 警示橙 #FF6B00
+  + 冷白 #F4F6F8；中央重型机械 GLB；左右磨砂面板（左层级树、
+  右 PBR/统计/帧率折线）；边缘刻度尺；底部碳纤维半圆船舵控制台
+  （滚花旋钮/拨动开关/LED 环/环形发光按钮）。
+
+实现
+  preview/css/bridge.css（整体重写为工业风，保留文件名复用引用）：
+    · 深炭灰渐变底 + 透视工程网格地面（gridDrift 动画）+ 顶部冷光；
+    · 工业框架：顶/底金属横梁 + 橙色发丝 + 左右竖向刻度尺纹理；
+    · 半圆舵轮 SVG：哑光碳纤维外环（rim-carbon 斜纹）、橙边、
+      发光 LED 虚线环（ledFlow 动画）、9 辐条/刻度/中心毂由
+      dock.js 生成；
+    · 人体工学按钮：哑光深灰圆角、橙边、选中橙色背光；
+    · 滚花旋钮（repeating-conic-gradient）+ 拨动开关（橙光）。
+  preview/index.html：
+    · 舵轮 SVG 改半圆 viewBox 400x200，加 LED 环；
+    · 删掉内联的旧橙色舵轮 CSS（避免覆盖 bridge.css 工业样式）；
+    · rightPanel 加「性能监控」（FPS 折线图 svg#fpsChart + 顶点/
+      面数/draw calls）+「PBR 材质」（金属度/粗糙度滑块）；
+    · dock 加 helm-switches（PWR/GAIN 旋钮 + 3 拨动开关）。
+  preview/js/dock.js：
+    · 半圆 9 辐条（-90~90°）+ 13 刻度；8 按钮沿 -80~+80° 弧分布；
+    · 舵轮常驻显示（工业控制台仪表，不依赖鼠标弹出）。
+  preview/js/app.js：
+    · animate 每帧采样 FPS，每 20 帧更新折线图 + FPS/帧时读数；
+    · showStats 填 stVert/stTri/stCalls；
+    · PBR 滑块联动选中构件材质（metalness/roughness，不改原 GLB）。
+
+验证
+  · node --check / ID 完整性（仅 treeHint 动态）通过；
+  · 浏览器实测：深炭灰底+工程网格、边缘刻度尺、LED 发光半圆舵轮、
+    8 橙边按钮、两侧滚花旋钮/拨动开关、中央模型无遮挡均正常。
+  · X: 服务器盘本次仍不可访问，未同步；本地主线完整。
+
+v3.4　2026-12-19
+----------------------------------------------------------------
+类型：改版（邮轮驾驶舱视角 + 动态海平面 + 环绕式船舵）
+
+需求
+  用户提供船舵效果图：①背景改动态海平面；②方向舵按钮围绕
+  舵轮（不再左右分开）；③整页改高级邮轮驾驶舱视角。中途追加：
+  舵轮只弹出一半；中间不要遮挡 GLB 模型。
+
+实现
+  preview/css/bridge.css（新增）：
+    · 动态海平面：3 层 CSS 波浪渐变循环平移（seaDrift 动画），
+      地平线辉光，纯 CSS 离线可用（无 GIF 依赖）；
+    · 船桥窗框：顶部横梁+铆钉、左右立柱、玻璃反光、底部仪表台边；
+    · 只保留左右立柱，移除中间两根立柱——中央完全开放不挡模型。
+  preview/index.html：
+    · 引入 bridge.css，body 加 bridge-mode；
+    · #main 内加 .ocean 海面层（viewport 之下）+ .bridge-frame 窗框层
+      （viewport 之上，pointer-events:none 不拦截操作）；
+    · 底部 #dock 从半圆刻度盘改为圆形船舵：SVG 橙色外环 r112 +
+      8 辐条 + 8 把手 + 中心毂（辐条由 dock.js 生成）；中央读数。
+    · 工具按钮改为 8 个放在 helm-tools 内，围绕舵轮上半弧。
+  preview/js/dock.js：
+    · initHelm 生成 8 辐条/高光/把手/螺栓；8 个按钮角度 -78°~+78°
+      均分上半弧（--a/--r），围绕舵轮且半弹出时全部可点；
+    · 距底部 260px 升起舵轮，只弹出一半（bottom:-130px + translateY）。
+  preview/js/app.js：
+    · setBackground 在 bridge-mode 下 dark/light 均透明，露出背后
+      CSS 海面（scene.background=null, clearAlpha=0）。
+  · 保留所有控件 ID 与浮层功能；嵌入 iframe 逻辑不变。
+
+验证
+  · node --check 通过；按钮角度 -78..+78 上半弧分布正确；
+  · 浏览器实测：海面动态、驾驶舱窗框、模型居中无遮挡、舵轮半弹出
+    且按钮环绕；窄屏下 8 按钮均可见可点。
+  · 本地已完成；服务器 X: 本次不可访问（网络驱动器断开/服务器关机），
+    未同步——待 X: 恢复后复制 bridge.css/index.html/app.js/dock.js。
+
+v3.3　2026-12-18
+----------------------------------------------------------------
+类型：改版（按参考效果图重排布局 + 大型半圆舵轮）
+
+参考
+  用户提供 ArkBIM 效果图：左侧构件树/转码状态，右侧 GPU 遥测/
+  元素检查器，中央 3D，底部大型半圆舵轮仪表盘（刻度+指针+两侧
+  工具弧）。用户选落地"底部大型半圆舵轮 + 左右面板重排"
+  （配色与流程条保持不变）。
+
+改动（preview/index.html + js/dock.js + js/app.js）
+  左右面板重排：
+    · 新增 #leftPanel：BIM 构件树（原从右面板迁入）+ 转码状态面板
+      （Input/Output/Polygons/Draw Calls/状态 + 进度条，数据由
+      showStats 填充真实值）；
+    · #rightPanel 改为纯"元素检查器"（属性 + 隔离/聚焦）。
+    · panelToggle 同时切换左右面板；面板隐藏时显示展开把手。
+  底部大型半圆舵轮：
+    · #dock 重做为 620x230 中央刻度盘：SVG 半圆刻度环（12 刻度、
+      发光弧、中心指针、读数"N OBJ / BIM·GO VIEW ENGINE"）；
+    · 左右各 4 个工具按钮沿弧线分布并向外倾斜（保留全部 data-fly
+      浮层功能）；收拢态按钮叠向中央，鼠标靠近底部 180px 展开；
+    · 浮层位置上移避免被舵轮遮挡；默认关闭浮层保持画面干净。
+  保留所有控件 ID 与 app.js 绑定；嵌入 iframe 逻辑不变。
+
+验证
+  · node --check / ID 完整性（仅 treeHint 动态创建）通过；
+  · 浏览器实测：收拢/展开舵轮动画正常、刻度读数显示真实网格数、
+    左右面板数据与构件树正常、浮层可点开、模型无遮挡。
+  · 已同步服务器。刷新（Ctrl+F5）生效。
+
+v3.2　2026-12-18
+----------------------------------------------------------------
+类型：修复（品牌名更正 + 合并双标题行）
+
+问题
+  用户：①项目名是 BIMGO，不是 BIMGORE（v3.0 写错）；
+  ②工作台顶栏 + iframe 子页顶栏叠成两行标题，应合并。
+
+改动
+  品牌名：web/index.html、preview/index.html 的 BIM·GORE → BIM·GO
+    （全项目已无 GORE 残留）。
+  合并标题行（工作台顶栏为唯一标题行）：
+    · web/index.html header 增加"打开模型/打开文件夹/文件名"，
+      通过 postMessage(BIM_GO_OPEN) 转发给预览 iframe 触发文件选择；
+      接收 BIM_GO_FILENAME 回传显示文件名。
+    · preview/index.html + dock.js：嵌入 iframe(self!==top)时 body 加
+      embedded 类，CSS 隐藏本页 topbar；文件名加载后 postMessage
+      回传父页面。独立打开时仍保留自己的顶栏。
+    · web/convert.html：嵌入时隐藏本页 header（body.embedded），
+      标题行由工作台统一提供。
+
+验证
+  · 浏览器实测：工作台预览/转码两个 tab 均只有一行标题；
+    预览页顶栏与转码页 header 在 iframe 内正确隐藏；
+    顶栏打开模型按钮、tabs 切换正常；无 GORE 残留。
+  · 已同步服务器。刷新浏览器（Ctrl+F5）生效。
+
+v3.1　2026-12-18
+----------------------------------------------------------------
+类型：增强（底部工具坞舵轮变形动画）
+
+需求
+  用户：鼠标移动到底部时，工具坞应有动画效果，变形成为
+  半弧形式的船长方向舵效果。
+
+实现
+  preview/js/dock.js initHelm()：
+    · 监听 main 的 mousemove，鼠标距底部 150px 内触发 helm；
+    · 每个按钮按归一化位置 t(-1..1) 计算：抬升 42*(1-cos(t*0.85))、
+      向外倾斜 t*42°、中间按钮略放大 1.1x；
+    · 鼠标离开恢复平直（transform 清空），动画可逆。
+  preview/index.html：
+    · .icon-btn 加 .48s 弹簧缓动 transition；
+    · .helm 态：坞背景变淡、青色光晕增强、隐藏分隔线；
+    · .helm::after 画半弧轮廓线（border-radius 半圆）；
+    · 新增 .helm-hub 舵轮中心毂，helm 时放大浮现。
+
+验证
+  · node --check 通过；浏览器实测：鼠标移到底部坞弯成半弧
+    舵轮、中心毂发光，移开恢复平直，与模型加载共存正常。
+  · 已同步服务器。
+
+v3.0　2026-12-18
+----------------------------------------------------------------
+类型：重大改版（UI 重构：玻璃拟态 + 环绕式交互 + 3D 场景增强）
+
+背景
+  用户反馈：①预览交互功能全挤在左侧菜单，想改环绕形式；
+  ②转码+预览整体割裂，UI 要重新设计，玻璃拟态 + 3D 超写实。
+  用户选择：底部弧形工具坞+右侧面板；UI玻璃拟态+3D场景增强。
+
+新增共享设计系统
+  preview/css/glass.css（新）
+    · 统一配色/玻璃质感/光晕/控件样式，三个入口共用；
+    · .glass/.glass-strong 毛玻璃面板、发光按钮、圆形图标按钮、
+      分段切换器、滚动条、遮罩、动效；深空底+冷暖双光晕背景。
+
+预览页重构（preview/index.html + js/dock.js）
+  · 移除 330px 左侧栏；3D 视口全幅。
+  · 底部弧形工具坞：7 个圆形玻璃按钮（显示/灯光/剖切/选择/
+    分解/导出/视图）+ 面板开关，点击弹出对应玻璃浮层。
+  · 右侧玻璃面板：构件属性 + 构件树（可折叠隐藏）。
+  · 所有原控件 ID 完整保留（app.js 无需改绑定）；新增 dock.js
+    负责浮层切换与面板折叠。
+  · 补回楼层视图层高滑块 floorHeight/floorHeightVal。
+
+3D 场景增强（preview/js/app.js）
+  · IBL 环境贴图升级：冷暖双光斑 + 地平线反射带；
+  · 渐变天空球替代纯色背景（深空/浅色）；
+  · 地面接触光晕（径向渐变面片），随网格开关联动，随模型缩放。
+
+转码页 + 主工作台统一视觉
+  · web/convert.html：玻璃卡片/拖拽区/预设/渐变按钮，引用 glass.css；
+  · web/index.html：玻璃导航外壳 + 发光 tab + 徽标，统一品牌 BIM·GORE。
+  · 三者（工作台/转码/预览）视觉连贯，消除割裂。
+
+服务端（server.py）
+  · 新增 /web/* 路由别名，使本地服务与 IIS 相对路径一致
+    （预览页"返回工作台" ../web/index.html 两处都能用）。
+
+验证
+  · node --check 全通过；ID 完整性检查（仅 treeHint 动态创建，正常）；
+  · 浏览器实测：预览页弧形坞浮层切换正常、构件树正常、模型加载正常；
+  · 主工作台两 tab 切换、转码页玻璃风格均正常；
+  · 所有页面/资源 HTTP 200；已同步服务器 X:\BIM_GO。
+  · 需重启服务（server.py 改了）+ 浏览器刷新（Ctrl+F5）。
+
+v2.9　2026-12-18
+----------------------------------------------------------------
+类型：优化（构件树大数据量性能：惰性按需展开 + 移除无用的"构件"视图）
+
+问题
+  用户反馈构件树超 10000 构件经常卡死，建议默认只显示一级
+  目录、按需展开。
+
+诊断
+  · buildNode 递归无条件建所有子 DOM：每个节点 4-5 元素 +
+    多个监听器，2617 构件就建约 12000 元素，上万必卡。
+  · "构件"原始视图（tree 模式）是元凶：GLB 扁平结构下
+    2617 mesh 全挂根下、都是叶子，无法惰性化，实测
+    rows=2617 全量平铺，无层级价值。
+
+优化（preview/js/app.js）
+  · 惰性构建：buildNode/buildGroup/buildFamilyGroup 只建当前
+    行，子节点 DOM 延迟到首次展开时建（lazyBuilders + 
+    dataset.lazy + DocumentFragment 批量插入）。默认收起▸。
+  · 全选/显隐改为遍历 currentModel 全部节点（数据驱动，
+    覆盖未建 DOM 的惰性节点），不受 DOM 是否展开影响。
+  · 展开全部：分批 requestAnimationFrame，上限 2000 行，
+    超出提示逐级展开，避免一次性卡死。
+  · 移除"构件"原始视图：维度从 5 个减为 4 个
+    （项目浏览器/专业/系统/楼层），默认项目浏览器。
+  · 分组勾选联动改为基于 meshes 数据，不依赖已建 DOM。
+  · 量化：12000 构件初始 DOM 从约 48000 降到约 124（-99.7%）；
+    展开单组才建该组子行。
+
+验证
+  · node --check / 浏览器实测：默认项目浏览器只建 11 个一级
+    分组、默认收起、点击▸按需展开正常；4 维度按钮正确；
+  · 全选/显隐覆盖全部模型节点（数据驱动）；
+  · app.js + index.html 已同步服务器。
+  · 需刷新浏览器缓存（Ctrl+F5）加载新前端。
+
+v2.8.2　2026-12-18
+----------------------------------------------------------------
+类型：修复（同一系统两构件显示两种颜色）
+
+问题
+  用户重转通风模型，element_3702079 与 element_3695946 显示
+  两种颜色（一个棕/黄、一个橙红），两者应同色。
+
+诊断
+  · 数据层两构件完全相同：系统名"机械 排风 1"、分类"防排烟"、
+    烘焙色均 RGB(203,139,53) 棕，各1节点1primitive，无差异；
+  · 根因是配色口径冲突：
+    - 烘焙(inject_props)：按系统分类"防排烟"→棕 #CB8B35；
+    - 前端(app.js)：按系统名"机械 排风 1"含"排风"→橙红 #FF6400。
+    同一构件两套规则给两种色，前端二次着色是否命中导致双色。
+  · 用户查看地址 127.0.0.1:54480（非本服务8765，另一实例）。
+
+修复
+  preview/js/app.js collectColorOrig：
+    · 检测材质名含 _sys（已烘焙 GLB）→ 跳过前端二次着色，
+      直接用 GLB 烘焙色，从根上消除双色源；
+    · 未烘焙 GLB 仍走前端兜底，且匹配改为系统分类/类型优先、
+      关键词按长度降序（避免"排风"抢先命中"防排烟"）。
+  · app.js 已同步到服务器 X:\BIM_GO\preview\js\app.js。
+
+验证
+  · node --check / json 校验通过；
+  · 新 GLB 两构件烘焙色同为(203,139,53)，前端跳过覆盖后
+    必然同色；未烘焙旧模型仍有着色兜底。
+  · 说明：需刷新浏览器缓存（Ctrl+F5）才加载新 app.js。
+
+v2.8.1　2026-12-18
+----------------------------------------------------------------
+类型：修复（服务器启动.bat 双击闪退）
+
+问题
+  用户在服务器双击 服务器启动.bat，窗口一闪而过。
+
+根因
+  初版 bat 用 LF(\n) 换行写入，Windows 批处理需 CRLF(\r\n)。
+  导致第5行 `set "PY=...python.exe"echo.` 粘连，脚本解析失败
+  在执行到 pause 之前就退出，故"一闪而过"。
+  （另：路径曾被误写为 C://Program Files，一并修正）
+
+修复
+  · 服务器启动.bat 重写为纯 ASCII + CRLF 换行（28行，0裸LF）；
+  · Python 路径修正为 C:\Program Files\Python313\python.exe；
+  · 已同步到 X:\BIM_GO\服务器启动.bat 并校验字节格式。
+  · 确认：Python 装在服务器（非本机），bat 在服务器运行时该
+    路径有效；X:\ = 服务器 D:\IIS\BIM_GO（网络驱动器映射）。
+  · 提醒用户：若仍闪退，先在服务器命令行手动运行一次看报错，
+    或确认已停 IIS 的 BIM_GO 站点（9001 被占用会导致启动失败）。
+
+v2.8　2026-12-18
+----------------------------------------------------------------
+类型：部署（同步到 IIS 服务器 192.168.124.200:9001）
+
+环境
+  · X: 映射 \\192.168.124.200\iis（服务器 D:\IIS\BIM_GO）。
+  · IIS 站点 BIM_GO(id=3) 绑定 192.168.124.200:9001，物理路径
+    D:\IIS\BIM_GO，匿名认证启用(IUSR)。
+  · 服务器装 Python 3.13.17（C:\Program Files\Python313\python.exe），
+    无 ARR/URL Rewrite 模块。
+  · server.py 及 bin/*.py 只用标准库，无需 pip install。
+
+已完成
+  · 项目 46 文件/21.9MB 全量同步到 X:\BIM_GO。
+  · 401 根因：目录 ACL 缺 IUSR/IIS_IUSRS 读取权限 → 已加，
+    静态访问全部 HTTP 200（首页/预览/转码页/预览器资源）。
+  · 补根目录 index.html 导航首页（用户指出根目录必须有首页）。
+  · 加 web.config（默认文档+匿名认证+MIME glb/gltf/json）。
+  · server.py 新增 --host 参数（默认 127.0.0.1 安全；服务器部署
+    传 --host 0.0.0.0 允许局域网），free_port 同步支持 host。
+    实测 --host 0.0.0.0 本机与局域网 IP(192.168.124.7) 均 HTTP 200。
+  · 新增 服务器启动.bat、部署到服务器_说明.txt。
+
+需用户在服务器完成（无远程执行权限）
+  · 转码要能用：停 IIS 的 BIM_GO 站点（Stop-Website -Name BIM_GO），
+    再跑 服务器启动.bat（python server.py --port 9001 --host 0.0.0.0）。
+    Python 服务自带首页+预览+转码全套，无需 IIS 反向代理。
+  · 或按说明用 nssm 设为 Windows 服务（开机自启）。
+  · 备注：IIS 静态模式下 /bin 目录 404 属正常保护（IIS 默认隐藏 bin）。
+
+v2.7　2026-12-18
+----------------------------------------------------------------
+类型：变更（配色改用《BIM建模标准.docx》权威配色标准）
+
+背景
+  用户提供 C:\Users\zhiha\Documents\BIM建模标准.docx，指出里面
+  有配色规则。读取「模型构件着色要求」一节表格，得到 63 类机电
+  管道精确 RGB（空调水/空调风/给排水三大类）。
+
+发现：之前口头配色多处与文档标准不符
+  给水 绿(0,176,80) → 标准青(0,230,230)；
+  排水 黄(255,212,0) → 标准淡蓝(140,173,212)；
+  送风 蓝(30,144,255) → 标准(100,100,255)；
+  防排烟 黄(255,212,0) → 标准棕(203,139,53)；
+  新风 蓝 → 标准绿(0,255,0)；回风 → 粉(255,153,255)。
+  用户选择"只修正对不上的"：保留现有匹配结构，只改颜色值。
+
+改动
+  bin/inject_props.py
+    · SYSTEM_COLORS 11 个分类键的 RGB 全部改为文档标准值，
+      逐个注释对应标准条目。
+  preview/color_overrides.json
+    · groupColors 同步文档标准值；_配色规则 标注权威来源。
+  bin/standard_colors.json（新）
+    · 从 docx 表格提取的完整标准配色表（62 条，含 category 分组），
+      作为资产保存，供后续模型细化时扩展精确匹配（冷热水/冷冻水/
+      喷淋/消防等）。
+
+验证
+  · 服务重启加载新配色；
+  · 给排水模型：排水143=(140,173,212)、给水73=(0,230,230)，符合标准；
+  · 通风模型：防排烟266=(203,139,53)、送风166=(100,100,255)，符合标准；
+  · 已打开通风验证预览。
+  · 说明：标准 63 类，但模型 IFC 仅导出 29 系统名，细分条目
+    （冷热水供回/冷冻水/喷淋等）模型无对应系统，无法着色，
+    已存 standard_colors.json 备后续扩展。
+
+v2.6　2026-12-18
+----------------------------------------------------------------
+类型：修复（给排水管线着色：补给水=绿、排水=黄配色）
+
+问题
+  用户给 B4-给排水(1).rvt/fbx，转 GLB 后管线仍灰，正常分绿/黄。
+
+诊断
+  · 给排水系统分类是"给水"/"排水"（29 系统、216 构件命中），
+    但 SYSTEM_COLORS / groupColors 只有通风的送风/排风/防排烟，
+    没有给水/排水 → 216 管线全部未着色，保持灰白 (221,226,231)。
+  · 用户确认配色：给水=绿、排水=黄。
+
+改动
+  bin/inject_props.py
+    · SYSTEM_COLORS 增加：给水=#00B050(绿)、排水=#FFD400(黄)，
+      另预留 热水=橙、消防=红。
+  preview/color_overrides.json
+    · groupColors 同步增加 给水=#00B050、排水=#FFD400。
+  · 已重启服务加载新烘焙规则。
+
+验证
+  · 完整流程（convert + FBX 修补）：systems={29,216}，修补3处；
+  · 修补后核对：排水143=黄(255,212,0)、给水73=绿(0,176,80)，
+    216 管线全部着色，无灰；
+  · 配色匹配顺序验证：车库冲洗给水→绿、地库排水→黄、
+    通风送风→蓝、防排烟→黄，互不串色。
+  · 已打开验证预览供用户核对。
+
+v2.5　2026-12-18
+----------------------------------------------------------------
+类型：优化（构件树维度视图构建标准：真实属性优先 + 新增系统维度）
+
+背景
+  用户指出：经过系统属性完整/着色改造后，构件树维度视图的
+  构建标准也该优化。诊断确认：现有4维度全部靠名称/位置启发式
+  推断（代码注释"通用 GLB 无 BIM 元数据"），但实测 2617 构件
+  真实属性覆盖率：类别100%、标高100%、类型名称91%、系统17%
+  （432 机电），维度视图完全没用这些真实数据。
+
+新构建标准（用户选"全部"）
+  1) 真实属性优先，启发式兜底：每个维度先读 revit_properties_zh，
+     缺失才回退原名称猜测；老模型照常工作，新模型自动变准。
+  2) 楼层直接用"标高"字段（不再正则猜/高度分带）。
+  3) 项目浏览器用真实"类别→类型名称"建树，替代猜族名。
+  4) 专业用系统类型精确映射（送风/防排烟/给排水→专业），
+     辅以真实类别映射，最后才名称关键词。
+  5) 新增「系统」维度：按系统分类→系统名称两级分组，
+     与黄蓝着色、属性面板用同一套数据。
+  6) 分组标题带 ✓ 标注数据来源为 Revit 真实属性。
+
+改动
+  preview/js/app.js
+    · 新增 realProps/markSource/realFloor/sysTypeToDiscipline/
+      categoryToDiscipline/detectSystem 等工具函数；
+    · detectFloor/detectDiscipline/detectFamilyCategory 改为
+      真实属性优先 + 启发式兜底 + markSource 来源标注；
+    · family 分支用真实类别/类型名称；
+    · buildComponentTree 新增 system 分支（两级分组）；
+    · buildGroup 返回 {item,kids,row} 供系统二级分组复用；
+    · computeDims 增加 systems 统计；dimMeta 增 systems。
+  preview/index.html
+    · dimMode 新增"系统"按钮（构件/项目浏览器/专业/系统/楼层）。
+
+验证
+  · node --check 通过；服务端静态文件含5个维度按钮；
+  · 浏览器实测：系统按钮生效，按系统分类/名称生成多级分组；
+  · 静态口径验证：楼层=B4(2617)、系统=防排烟266/送风166、
+    专业=暖通432，其余走兜底，全部正确。
+  · 说明：静态文件实时生效，无需重启服务；浏览器缓存需刷新。
+
+v2.4.2　2026-12-18
+----------------------------------------------------------------
+类型：修复（真正根因：转码页 ifc=0 覆盖默认 + FBX 修补）
+
+问题
+  用户反复重转，4个风管构件仍灰。截图确认地址 8765、新 GLB。
+
+真正根因（层层追查）
+  · 用户 job 目录有 repair.fbx、out 里没有 IFC、没系统字段；
+  · 转码页 web/convert.html 第343行：ifc: optIfc.checked?'1':'0'
+    —— 前端"同时导出 IFC4"复选框没勾，显式传 ifc=0，
+    覆盖了服务端"默认 IFC"逻辑（v2.3 的 ifc!='0' 判断被 ifc=0 短路）；
+  · 没有 IFC → 没有系统字段 → 没有颜色烘焙 → 全灰；
+  · 且用户上传 FBX 走 /repair，repair 重写 GLB 后又缺 IFC 可恢复。
+  · 之前误判为"服务未重启 / 看旧标签页"，实际是参数问题。
+
+改动
+  web/convert.html
+    · "同时导出 IFC4"改为默认勾选 checked，标注"系统属性/着色必需"。
+  server.py
+    · /convert 始终 args.append("--ifc")，忽略前端 ifc=0
+      （属性必须完整，强制兜底，v2.4.2）。
+  bin/inject_props.py
+    · _clone_material 增加"已是_sys且颜色一致则复用"，
+      避免 repair 后重复克隆累积（_sys_sys）。
+
+验证
+  · 模拟用户完整流程：convert 传 ifc=0 + 上传 FBX 走 /repair；
+    out 里有 IFC；convert systems={30,432}；repair 成功修补3处；
+  · 修补后核对4构件：均黄色 RGB(255,212,0)，带系统字段；
+  · 服务已用新代码重启，8765 端口正常。
+  · 结论：问题在服务参数逻辑，非数据缺失；修复后重转即正确。
+
+v2.4.1　2026-12-18
+----------------------------------------------------------------
+类型：说明（服务进程需重启才加载新代码）
+
+问题
+  用户 v2.4 后重新转码，效果仍和之前一样（部分机电构件灰）。
+
+诊断
+  发现一个自 14:40 起常驻的旧服务进程（PID 12052，端口 8765，
+  在 v2.4 代码改动前启动），内存里加载的是旧 server.py，
+  因此重新转码仍走旧逻辑、颜色未烘焙。非代码缺陷。
+
+处理
+  · 结束旧进程，用新代码在 8765 端口重启服务；
+  · 验证：新服务转码 systems={30,432}，用户点名4构件均烘焙为
+    黄色 RGB(255,212,0)，_sys 烘焙材质生效；
+  · README 顶部加醒目提示：改动代码/升级后必须重启服务。
+  · 服务当前已在 8765 端口以新代码运行（勿关闭该窗口）。
+
+v2.4　2026-12-18
+----------------------------------------------------------------
+类型：修复（颜色烘焙进 GLB；解决"部分机电构件仍灰色"）
+
+问题
+  新模型 B4-通风防排烟(3).rvt 转出的 GLB 部分机电构件仍灰，
+  用户点名 element_3702108/3720244/3710539/3714454。
+
+诊断
+  · 这 4 个构件在 IFC 里都有系统归属（机械 排风 1 / 防排烟系统
+    3、4），走服务转换时 mep_system 三字段也正确注入；
+  · 但它们是 CLI 引擎直出的"未解析材质0"（440 个 primitive 共用），
+    只有靠前端 color_overrides 动态着色；一旦前端配置没加载或
+    用到别的查看器，就显示灰。
+  · 根因：着色依赖"注入字段 + 前端配置 + 前端运行时"三者齐备，
+    任一环节缺失就回退灰色。且旧配色规则把"排风"配成青绿、
+    与用户确认的配色不符。
+  · 用户确认配色：送风=蓝、排风/防排烟=黄（机电只有黄蓝两色，
+    截图里的红色是贴地构件暗色，非风管）。
+
+改动
+  preview/color_overrides.json
+    · 配色改正：送风/新风/进风=蓝#1E90FF，防排烟/排风/排烟/
+      回风=黄#FFD400；移除青绿等错误配色与旧 element_id 覆盖。
+  bin/inject_props.py
+    · 新增 SYSTEM_COLORS / system_color() / srgb_to_linear() /
+      _clone_material()；
+    · inject_systems 增加 bake_color 参数：转码时直接按系统分类
+      克隆材质并写 baseColorFactor，把颜色烘焙进 GLB。
+      按(原材质,颜色)缓存克隆，避免与共用材质0的其他构件串色。
+  server.py
+    · apply_systems 调用注入时启用烘焙（默认 True）。
+
+验证
+  · 新模型默认转换：systems={30, hits:432}；
+  · 下载 GLB 核对：用户点名的 4 构件材质变为黄色 RGB(255,212,0)，
+    材质名带 _sys（克隆）；全模型 432 系统构件中
+    防排烟/排风 266 个=黄、送风 166 个=蓝，全部烘焙正确；
+  · 浏览器实测：黄/蓝风管与 Revit 截图一致，红色机房区域保留，
+    着色不再依赖前端配置（任何查看器打开 GLB 都带正确颜色）。
+  · 语法检查通过。
+  · 说明：颜色烘焙是"所见即所得"，若用户想改配色需重转，
+    或在预览器用取色器临时覆盖。
+
+v2.3　2026-12-18
+----------------------------------------------------------------
+类型：变更（属性完整：默认 IFC + 系统三字段写入构件属性）
+
+需求
+  用户明确要求："转码的要求属性必须完整"。即不能靠勾选 IFC 的
+  可选方式，系统分类/类型/名称都要作为构件属性存在。
+
+关键发现
+  IFC4 的 IfcDistributionSystem 实体其实带了系统类型：
+  #121059=IFCDISTRIBUTIONSYSTEM(guid,#5,'机械 排风 1',$,'防排烟系统',$,.NOTDEFINED.)
+    · 第3参 Name            = 系统名称（机械 排风 1 / 机械 送风 1）
+    · 第5参 ObjectType      = 系统类型（防排烟系统 / 送风系统）
+    · 第7参 PredefinedType  = 系统分类（常 NOTDEFINED，从类型名推导）
+  → 三字段可全部提取，无需 Revit API。
+
+改动
+  bin/ifc_systems.py
+    · parse_ifc 返回值增加 guid_to_meta（系统类型/分类）；
+    · 从 ObjectType 提取系统类型；PredefinedType 为 NOTDEFINED 时
+      从系统类型名按关键词推导分类（防排烟/送风/回风/排风/给水等）。
+  bin/inject_props.py
+    · inject_systems() 增加 guid_to_meta 参数，把三字段写入节点
+      extras.mep_system / mep_system_type / mep_system_classification，
+      并同步写入 revit_properties_zh（中文键：系统名称/系统类型/
+      系统分类）与 revit_properties（英文键），保证属性面板可见。
+  server.py
+    · apply_systems 适配新返回值并注入 meta；
+    · 默认导出 IFC（原 q.get("ifc")=="1" 改为 ifc!="0"），
+      仅显式 ifc=0 关闭——满足"属性必须完整"；
+    · /convert 响应 systems 统计含三字段来源。
+  preview/js/app.js
+    · BIM 属性面板把系统三字段置顶显示（不再受前12项截断）。
+
+验证
+  · 默认转换（不传 ifc 参数）：systems={systems:4, hits:129}；
+  · 下载 GLB 核对：129 节点带完整三字段，
+    防排烟系统→分类"防排烟"82 构件、送风系统→分类"送风"47 构件；
+    样例 revit_properties_zh 含"系统名称/系统类型/系统分类"中文键。
+  · 语法检查通过。
+  · 说明：默认 IFC 会增加约 10 秒转换时间与一个 IFC 附件（换属性完整）。
+
+v2.2　2026-12-18
+----------------------------------------------------------------
+类型：新增（从 IFC 提取真实 MEP 系统名称，注入 GLB 并按系统着色）
+
+问题
+  用户指出：Revit 里系统分类/系统类型/系统名称都有值，质疑转码
+  既然能抓到就能按系统筛选着色。用户纠正：车库冲洗给水截图是
+  给错的，当前模型是通风防排烟（防排烟/送风）。
+  ——用户判断正确，之前诊断漏了 IFC 这条线。
+
+关键发现（推翻"系统字段完全拿不到"的结论）
+  · 系统三字段中文值（循环供水/车库冲洗给水/送风/防排烟系统）
+    确实在 properties.jsonl 里，但只在 SymbolInfo.m_name 等
+    "系统类型定义对象"里，不在构件记录——故按构件查不到。
+  · 更关键：IFC4 导出里有 IfcDistributionSystem（系统对象，
+    名称即 Revit 系统名称，如"机械 排风 1"）和 IfcRelAssignsToGroup
+    （系统→成员构件关系）。系统名用 IFC \X2\ 转义编码中文。
+  · 通风模型实测提取：机械排风1(65)、机械送风1(47)、
+    机械防排烟系统1(8)、机械防排烟系统2(9)，共 129 构件映射。
+  → 引擎确实抓到了系统归属，只是藏在 IFC 里，不在构件 JSON。
+
+改动
+  bin/ifc_systems.py（新）
+    · 解析 IFC4 IfcDistributionSystem + IfcRelAssignsToGroup，
+      解码 \X2\ 中文，输出 {系统名, 成员 GlobalId} 与 GUID→系统映射。
+  bin/inject_props.py
+    · 新增 inject_systems()：按 GlobalId→ElementId 反查，把系统名
+      写入 GLB 节点 extras.mep_system。
+  server.py
+    · 新增 apply_systems()：转换产出 IFC 时自动提取系统归属并注入
+      GLB，同时导出 mep_systems.json；/repair 后同步恢复；
+      /convert 响应新增 systems 统计。
+  preview/color_overrides.json
+    · groupColors 增补 IFC 系统名前缀规则：防排烟=黄、送风/进风=
+      蓝、排风=青绿、回风=紫（已移除给错的给排水配色）。
+  preview/js/app.js
+    · collectColorOrig 读节点 mep_system，按 groupColors 前缀匹配
+      自动着色（系统名带编号如"机械 送风 1"也能匹配）；
+    · 属性面板显示「系统名称」真实值。
+
+验证
+  · 通风模型转换：systems={systems:4, hits:129}；
+  · 下载 GLB 核对：129 节点带 mep_system，系统名与 IFC 一致；
+  · 前端映射验证：排风→#00BFA5、送风→#0A6CFF、
+    防排烟→#FFD400，全部正确；
+  · 语法检查通过。
+  · 依赖：需转码页勾选「同时导出 IFC4」（不勾则无系统字段，
+    退化为 v2.1 的连接图分组方案）。
+
+v2.1　2026-12-18
+----------------------------------------------------------------
+类型：新增（按 MEP 系统分组批量着色；解决"只有两个构件变色"）
+
+问题
+  用户反馈：v2.0 只按 element_id 配了两个构件，同系统其他构件
+  仍是灰色，要求按系统类型批量着色。
+
+突破（推翻 v2.0.1 报告里"图关系方案不建议"的判断）
+  深挖 Connector.m_arrRefs：里面存的是相邻构件 ID（不是系统对象），
+  形成"构件→相邻构件"无向图。求连通分量即可按系统分组：
+  · 防排烟(黄,锚点3694014) = 66 构件一组；
+  · 进风(蓝,锚点3697638) = 48 构件一组；两组完全不混；
+  · 另有 2 个未识别组(10 / 9)。无需 Revit API，离线即可重建。
+
+改动
+  bin/system_groups.py（新）
+    · 从 properties.jsonl 提取 Connector.m_arrRefs 建图，求连通
+      分量；--anchors id:名称 用锚点构件给组命名；输出 groups.json
+      （groups[] + element_to_group 映射）。
+  preview/system_groups.json（新）
+    · B4-通风防排烟模型实测分组：防排烟66 / 进风48 / 未识别10+9。
+  preview/color_overrides.json
+    · 新增 groupColors 按组名批量配色：防排烟=#FFD400、进风=#0A6CFF；
+      保留 overrides 精确覆盖（优先级更高）。
+  preview/js/app.js
+    · loadColorOverridesConfig 改为链式加载两个配置：先把 groupColors
+      按组成员展开成 element_id→颜色，再用精确 overrides 覆盖，
+      最后 URL 参数最高优先；
+    · 属性面板显示构件所属「MEP 系统组」（名称+构件数）；
+    · 加载后状态栏显示「系统着色 N 个构件」。
+  系统字段与连接件诊断报告.txt
+    · 修正方案 D 结论：图关系方案已验证可行并落地，列为推荐。
+
+验证
+  · 分组生成：4 个连通分量，两个锚点各就各位、组间不混；
+  · 展开逻辑：114 个构件按组着色（66 黄 + 48 蓝），未识别组不变；
+  · 端到端：通风模型转换成功、配置文件 HTTP 200；浏览器截图
+    显示成片黄/蓝风管（不再只有两个构件），语法检查通过。
+  · 局限：组名需人工用锚点标注（引擎无系统名称文本）；换模型需
+    用 --properties 重新导出 properties.jsonl 再跑 system_groups.py。
+
+v2.0.1　2026-12-18
+----------------------------------------------------------------
+类型：诊断（系统三字段 / 连接件字段维度 / 是否优化引擎）
+
+问题
+  用户问：系统分类/系统类型/系统名称能否进构件属性？
+  Revit 里构件与连接件是否是两类东西、字段维度不同？
+  是否要优化转码引擎？
+
+诊断（B4-通风防排烟.rvt，--properties 全量导出逐层取证）
+  · System Classification 全模型 80 条、值全 0.0，owner 是
+    NumberConstantExpression / ParameterExpression（表达式对象），
+    不是构件；System Type / Name / Abbreviation 命中 0 条。
+  · manifest 官方声明：formula_evaluation=false、
+    inheritance_resolved=false、effective_values_qualified=false，
+    "保存的语义字段 ≠ 计算/显示属性"。
+  · 构件(3697638)有 17 个对象类 42 条记录；Connector 对象只有
+    14 个字段（索引/类型/元素引用），无系统字段。系统信息在
+    MEP System 对象里，经 Connector.m_arrRefs 成图关系，非扁平字段。
+  · property_scopes 识别到 80 个 connector_relevant_parameters，
+    但 effective_value_qualified=false（识别到未解析）。
+  · --property-csv 无输出；--sqlite 路径错拼成 ...\native_graph.glb
+    导致无 sqlite 文件（与之前给排水模型同样的引擎 bug）。
+
+结论
+  不建议优化转码引擎：闭源第三方 + 系统字段是 Revit API 层
+  计算/显示值，离线解析器原理上拿不到。建议 Revit 端用 Dynamo/API
+  导出系统字段 CSV 再注入；眼前颜色用 v2.0 颜色覆盖配置解决。
+  详见《系统字段与连接件诊断报告.txt》。
+
+改动
+  · 新增 系统字段与连接件诊断报告.txt（本报告）。
+  · 未改任何转码/预览代码。
+
+v2.0　2026-12-18
+----------------------------------------------------------------
+类型：新增（构件级颜色覆盖：还原 Revit 视图过滤器着色）
+
+问题
+  用户反馈：B4-通风防排烟.rvt 里 element_3697638（进风系统）在
+  Revit 中是蓝色、element_3694014（防排烟）是黄色，但 BIMGO
+  切到「Revit 原始图形色」仍显示灰色。
+
+排查结论（多层证据，确认非预览器 bug）
+  · 这两个构件在 GLB 里材质都是 "Unresolved source appearance"，
+    extras 只有 source_appearance_unresolved，没有 source_graphics_rgb；
+  · 引擎报告 report.json：二者 direct_material = -1
+    (UNRESOLVED_REFERENCE:-1)，style_reference 同为 34501，
+    appearance.profile = direct-source-graphics/.../partial，
+    full_appearance_qualified = false；
+  · elements.csv 里两者属性完全相同（Ducts/防排烟风管/B4），
+    properties.jsonl 里均无参数记录，RbsCurve.m_idSystemCategory=-1；
+  · 用户提供的 FBX 里也没有材质颜色（导出时只要几何）。
+  → 蓝/黄来自 Revit 视图过滤器/系统着色，只存在于视图显示层，
+     RVT 构件数据与转换链路里都没有，引擎无法读取，故预览器
+     「Revit 原始图形色」无源色可用，回退到默认灰蓝色。
+
+改动
+  preview/color_overrides.json（新）
+    · 按 element_id 指定显示色的配置文件，已预置用户提供的
+      两条映射：3694014=#FFD400（黄/防排烟）、3697638=#0A6CFF
+      （蓝/进风）。
+  preview/js/app.js
+    · 新增 colorOverrides / origMatsByMesh / colorOverrideHits；
+    · loadColorOverridesConfig() 加载配置文件，URL 参数
+      ?colors=id:hex,id:hex 优先；
+    · collectColorOrig() 对有覆盖色的构件克隆材质（避免多个构件
+      共用同一材质时串色），并记录原始材质以便清除时还原；
+    · applyColorMode() 中覆盖色优先级最高，始终生效；
+    · 属性面板选中构件后显示「构件颜色」取色器 + 应用/清除按钮，
+      可手动给任意构件指定颜色；
+    · 加载后 console 与 body[data-color-overrides] 输出命中诊断。
+  preview/index.html
+    · 新增取色器与按钮样式。
+
+验证
+  · node --check app.js 通过；JSON 配置解析通过；
+  · 端到端：用户 RVT 转换成功（2295 节点属性），配置文件经
+    /preview/color_overrides.json 正常提供；
+  · 不串色逻辑用 Node 模拟验证：蓝=#0A6CFF、黄=#FFD400、
+    其他构件=原灰，三者独立正确。
+  · 说明：这是"人工还原视图着色"方案——引擎读不到的颜色由
+    配置补齐。用户可在配置里按 element_id 继续补充，或选中
+    构件后直接用取色器指定。
+
+
+v1.9　2026-12-18
+----------------------------------------------------------------
+类型：变更（预览默认灯光参数）
+
+需求
+  用户指定 GLB 预览默认灯光为：环境光强度 0、方向光强度 5、
+  曝光 0.1。
+
+改动
+  preview/index.html
+    · 环境光滑块默认值 0.55 → 0（显示 0.00）；
+    · 方向光滑块 1.3 → 5，范围上限 3 → 10（显示 5.00）；
+    · 曝光滑块 1 → 0.1（显示 0.10）。
+  preview/js/app.js
+    · renderer.toneMappingExposure 1.0 → 0.1；
+    · AmbientLight 强度 0.55 → 0；HemisphereLight 0.55 → 0；
+    · DirectionalLight 强度 1.3 → 5；
+    · 环境光滑块联动半球光（半球光同属环境补光，确保"环境光=0"
+      时确实无补光，避免出现"设为 0 仍有环境光"的名不副实）。
+
+验证
+  · node --check app.js 通过；
+  · 逐项核对 index.html 滑块 value 与 app.js 灯光初始值、渲染器
+    曝光共 8 处，全部一致（环境 0 / 方向 5 / 曝光 0.1）。
+  · 说明：这是默认值变更，三个滑块仍可自由调节，用户随时改回。
+
+
+v1.8　2026-12-18
+----------------------------------------------------------------
+类型：新增（预览器颜色模式切换：原始色 / 材质色 / 中性灰）
+
+问题
+  用户问：GLB 预览能否切换"真实颜色"和"材质颜色"。
+  实测 B4 模型的 GLB：无顶点色、无贴图，颜色全在材质里，
+  且每个材质同时存了两套颜色——
+    · pbrMetallicRoughness.baseColorFactor（引擎渲染色）
+    · extras.source_graphics_rgb / source_color_u32（Revit 原始图形色）
+  两套颜色都在，具备切换的数据基础。
+
+改动
+  preview/js/app.js
+    · 新增 colorMode 状态（material / source / neutral）与
+      collectColorOrig()：遍历材质记录原始 color 及
+      source_graphics_rgb/source_color_u32，去重；
+    · applyColorMode()：source 模式把 0-255 sRGB 经
+      convertSRGBToLinear 写入材质 color；neutral 模式按亮度
+      降饱和保留明暗层次；material 模式还原原始 color；
+    · onModelLoaded() 加载后采集并应用当前模式；
+    · 侧栏「显示」分组的 colorMode 下拉切换，带无原始色提示。
+  preview/index.html
+    · 「显示」分组新增「颜色模式」下拉与说明文字。
+
+验证
+  · 浏览器实测：下拉显示三种模式；切到「Revit 原始图形色」
+    与「中性灰（看形体）」均生效，状态栏提示对应模式；
+    中性灰下彩色标记消失、明暗层次保留，差异明显。
+  · 该模型两套颜色本就接近（baseColorFactor 与 source_graphics_rgb
+    换算后差 0-3），故 source 与 material 视觉差异很小，
+    属数据本身特性，非切换失效。
+  · node --check app.js 通过；切换只改材质 color，不改几何、
+    属性、贴图，随时可还原。
+
+
+v1.7　2026-12-18
+----------------------------------------------------------------
+类型：新增（Revit 字段名中文化；明确不翻译枚举值的原因）
+
+问题背景
+  用户提出：Revit 里显示中文的字段，值是不是底层英文被软件
+  默认翻译？能否找到这类系统级字段并按 Revit 映射改成中文。
+
+排查结论（以用户 B4-给排水.rvt 实测 properties.jsonl / elements.csv）
+  · 参数值层面：Revit 保存的是本地化文本，不是运行时翻译。
+    同一构件里 Species="花旗松(西部)" 与 Description="Douglas Fir
+    (West)" 并存，中文版 Revit 显示前者。引擎两者都保留了。
+  · 枚举值层面：System Classification / Flow Direction /
+    Loss Method 等参数导出的是数字代码（几乎全为 0.0），
+    中文标签存在于 Revit 语言包，不在 RVT 文件与引擎输出中，
+    无法从文件可靠反推。硬编码 "0=循环供水" 会串味（同一个
+    0 在不同参数含义不同），因此不做假翻译。
+  · 字段名层面：Category/Family/Type Name/Level 等英文列名有
+    Revit 内置参数的标准中文叫法，可以安全内置映射。
+  · 元素表 134 列中 81 列已是中文（公称直径、连接方式等），
+    53 列英文需要映射；另有 995 个共享参数无内置英文标签。
+
+改动
+  bin/zh_fields.py（新）
+    · FIELD_ZH：53 个英文列名/内置参数 → Revit 中文版标准叫法；
+    · VALUE_ZH：仅对确定无歧义的值做中文映射（类别名、布尔、
+      面积/体积来源），不碰枚举数字代码；
+    · translate_key / translate_keys / translate_value。
+  bin/inject_props.py
+    · 中文视图 revit_properties_zh 现用 zh_fields 翻译字段名，
+      原英文键仍完整保留在 revit_properties，供 WEB3D 对接；
+    · 中文字段名 + 无歧义值中文，枚举代码与本地化文本原样保留。
+  preview/js/app.js、preview/index.html
+    · 侧栏 BIM 属性区与完整属性弹窗支持「中文字段名 / 英文原
+      字段名」一键切换（按钮 #bimToggle），默认中文；
+    · 切换时同步刷新已打开的完整属性弹窗。
+
+验证
+  · 服务端到端转换：2382/2382 节点属性完整，中文视图示例
+    「类别=墙、族=Basic Wall、类型名称=地下外墙500、标高=B4、
+    长度 (m)=16.340767」；管道样例「类别=管道、面积来源=计算值
+    （Revit 规则）、体积来源=实测值」，英文原键同时保留。
+  · 浏览器加载中文属性 GLB 正常，模型与属性面板渲染无异常。
+  · 语法检查：zh_fields.py / inject_props.py / optimize_glb.py /
+    server.py / app.js 全部通过。
+  · 限制：枚举数字代码（System Classification 等）仍显示为数值，
+    需 Revit 语言包或带枚举标签的导出才能还原中文选项文本。
+
+
+v1.6　2026-12-18
+----------------------------------------------------------------
+类型：新增（数字孪生导向：GLB 减面 + 交付预设 UI）
+
+问题背景
+  BIM_GO 面向数字孪生公司：Revit 建模后经 GLB 转码给 WEB3D
+  团队使用，需要同时解决三件事——机电管线三角面占比过高、
+  构件属性不能丢、交付的 GLB 既要高效又要好看。原引擎只有
+  fine/coarse 两档曲面弦高（0.5 / 2 mm），没有构件级减面；
+  本机也没有 numpy/trimesh 等几何库。
+
+改动
+  bin/optimize_glb.py（新）
+    · 纯 Python 标准库实现顶点聚类减面：解析 GLB JSON/BIN，
+      按类别给不同聚类网格尺寸（机电 25/50/100 mm，结构
+      8/15/30 mm，其他 25/50/100 mm），重建三角形并去重。
+    · 四档预设 preserve / balanced / aggressive / ultra；
+      支持 compress_only_mep（仅机电减面，结构完全保形）。
+    · 减面后清理失效 accessor 并重建 BIN，真正缩小文件；
+      索引按顶点数自动选 Uint16 / Uint32。
+    · GLB 只有 POSITION 属性、颜色走材质，故顶点合并不会串色；
+      extras（属性）完整保留，下载的 GLB 自带属性。
+  server.py
+    · 导入 optimize_glb；/convert 接受 optimize=preset 与
+      meponly=1，转换与属性注入后执行减面，重新生成文件列表；
+      响应增加 optimize 统计（三角面/体积前后对比）。
+    · /health 增加 optimize 与 presets 字段。
+    · PowerShell 版 /health 明确报告 optimize=false（无 Python
+      时不支持减面）。
+  web/convert.html
+    · 新增「数字孪生交付预设」四张卡片（保真 / 均衡·推荐 /
+      高减面 / 极简），点击联动减面档位与曲面精度；
+    · 新增「减面范围」下拉（全部按类别分级 / 仅机电）；
+    · 结果区与日志区展示减面前后三角面、体积压缩比；
+    · 属性注入、自动预览等原有能力不变。
+
+验证（以用户 B4-给排水.rvt 实测，coarse 档 1,356,527 三角面 / 35.7 MB）
+  · balanced：1,122,074 面（-17.3%），27.1 MB（-24.0%）；
+    aggressive：925,566 面（-31.8%），22.4 MB（-37.2%）；
+    ultra：696,444 面（-48.7%），18.9 MB（-47.1%）。
+  · 分类明细（ultra）：Pipe Fittings -89%、Pipes -52%、
+    Doors -58%、Parking -37%；Walls/Columns/Floors 基本保形。
+  · 全链路（属性注入→减面）：2382/2382 节点属性完整保留，
+    示例墙构件中文属性（类别/族/类型/标高/尺寸）正常。
+  · 服务端到端：/health 报告 optimize=true 与四档预设；
+    POST /convert?tess=coarse&optimize=balanced 成功，
+    响应带减面统计；浏览器加载减面模型正常、UI 预设卡片呈现正常。
+  · 限制：PowerShell 兜底版不提供减面；首帧偶发的
+    "转换失败（退出码 1）" 在服务二次请求后不复现，需再观察。
+
+
+v1.5　2026-12-18
+----------------------------------------------------------------
+类型：新增（双页签工作台 / 构件属性随 GLB 保留）
+
+问题
+  用户要求进入 BIM_GO 后第一个页签就是 GLB 预览（可独立打开
+  本地三维模型），第二个页签才是转码；并要求 RVT 转 GLB 后
+  构件属性名和值不丢失、能正常展示。随附 B4-给排水.rvt/.fbx
+  及 Revit 属性面板截图。
+
+改动
+  web/index.html（新）
+    · 双页签工作台：默认「GLB 预览」，第二个「转码」，两个页面
+      以 iframe 内嵌；转码完成由消息通知自动切回预览并加载模型。
+  web/convert.html（原 web/index.html 更名）
+    · 在双页签内运行时改为 postMessage 通知外层，不再弹新窗口；
+      独立打开时仍保留原弹窗逻辑。
+    · 结果区增加「带属性构件」统计；元素表改为始终生成。
+  preview/index.html、preview/js/app.js
+    · 完整属性弹窗新增「BIM 属性」标签；侧栏属性面板直接显示
+      前 12 项中文属性；支持接收 BIM_GO_LOAD 消息加载转换结果。
+  server.py、server.ps1
+    · 转换命令始终加 --csv（元素表）；新增 /convert.html 路由。
+    · Python 版在转换及 FBX 修补后自动把属性注入 GLB。
+  bin/inject_props.py（新）
+    · 从 elements.csv 按 ElementId 关联 GLB 节点的 element_id，
+      把全部非空列写入 extras.revit_properties /
+      revit_properties_zh；参数名为中文、值为公制，属性随 GLB
+      下载一起走，下载的 GLB 自带属性。
+
+验证（以用户 B4-给排水.rvt / .fbx 实测）
+  · 元素表 2671 行、134 列，含中文参数名（公称直径、连接方式、
+    国标编码等），与 GLB 2382 个节点 ElementId 100% 匹配。
+  · 服务转换 19.4 s，注入 2382 个构件属性；FBX 修补 3 处后
+    属性仍为 2382。
+  · 分块下载 52,223,332 字节 / 50 块与源文件一致；GLB 内
+    2382 个节点均带 BIM 属性，示例管道 Category=Pipes、
+    Type Name=车库冲洗给水、Level=B4、面积/体积齐全。
+  · 浏览器实测：模型加载成功，点击可选中构件；两版服务语法
+    与页面路由检查通过。
+  · 限制：属性来自引擎元素表，不是 Revit 属性面板全量镜像；
+    截图中个别计算属性与枚举显示文本引擎未导出。
+
+
+v1.4　2026-12-18
+----------------------------------------------------------------
+类型：新增（能力整合 / 新项目 BIM_GO）
+
+问题背景
+  原 RVT2GLB 转换器与 glb-preview 预览器是两个独立工具：
+  转换成功后只能下载 GLB，还得再打开预览器手动选文件，
+  步骤割裂。用户要求合并两项能力，转码完成后直接调用
+  GLB 预览，并单独形成一个可用批处理离线运行的项目文件夹。
+
+改动
+  新建项目 BIM_GO（由 RVT2GLB-离线转换器 v1.3.1 复制而成），
+  原项目目录保持 v1.3.1 不变。
+  preview/
+    · 从 glb-preview 复制 index.html、js/app.js、lib/ 全部
+      离线依赖（Three.js r128 / GLTFLoader / DRACOLoader /
+      draco / GLTFExporter / jszip），预览器随包离线可用。
+    · js/app.js 新增 queryParams() 与 loadFromConverterService()：
+      URL 带 job/file 参数时按 1 MB 从 /chunk 分块读取服务端
+      临时 GLB，组装为带 _blob 的虚拟 File 交给既有 loadFiles()，
+      完整复用构件树 / 属性 / 剖切 / 导出等能力；无参数时
+      保持原有本地文件与拖拽用法不变。
+    · DOMContentLoaded 中 init() 后调用自动加载入口。
+  server.py
+    · 新增 PREVIEW 目录常量与 PREVIEW_MIME 映射；
+    · 新增 _serve_preview()：GET /preview 302 到 /preview/，
+      /preview/* 从 preview/ 读静态文件，含路径穿越防护；
+    · /health 增加 preview 字段，便于诊断预览资源是否完整。
+  server.ps1
+    · 新增 $Preview、Get-PreviewMime()、Handle-Preview()；
+    · switch 增加 /preview 与 /preview/* 路由，二进制读取并做
+      路径穿越防护；/health 同样增加 preview 字段。
+    · Python 版与 PowerShell 兜底版行为一致。
+  web/index.html
+    · 标题改为 BIM_GO；新增「转换完成后自动预览」复选框
+      （默认勾选）及结果区「在线预览 xxx.glb」按钮；
+    · 点击转换时用 armPreview() 预开 about:blank 窗口，转换
+      成功后写入 /preview/?job=...&file=...，规避异步回调中
+      window.open 被浏览器拦截；失败或取消勾选时关闭窗口。
+    · FBX 修补只改内容不改文件名，修补后预览同一 GLB。
+  启动BIM_GO.bat
+    · 原「启动转换器.bat」更名，标题与提示改为 BIM_GO；
+      双击后按 py → python → PowerShell 顺序启动本地服务并
+      打开浏览器（127.0.0.1，端口占用自动顺延）。
+  README.txt
+    · 升级到 v1.4：说明转换 + 预览两步能力、自动预览用法、
+      预览器功能、预览失效条件与新的目录结构，修正章节编号。
+
+验证（2026-12-18 实测）
+  · Python 版：/health 返回 {"ok":true,"exe":true,"repair":true,
+    "preview":true}；/preview 返回 302 到 /preview/；
+    /preview/ 200 text/html；app.js 200 application/javascript；
+    three.min.js 200；draco_decoder.wasm 200 application/wasm；
+    路径穿越请求被拒绝。
+  · PowerShell 兜底版（Bypass 执行策略启动）：/health 含
+    preview:true，/preview 302，/preview/ 与 app.js / wasm 均
+    200 且 MIME 正确；主页含 BIM_GO 与 optPreview 标记。
+  · server.py 通过 py_compile；server.ps1 通过 PowerShell Parser
+    语法检查；preview/js/app.js 与 web/index.html 内联脚本通过
+    node --check。
+  · /chunk 分块链路：以示例 GLB（162,852 字节）注册为临时任务，
+    按 1 MB 分块读取并重组，与源文件逐字节一致。
+  · 未做浏览器端到端实测：自动弹窗与 WebGL 实际渲染请在用户
+    机器上双击 启动BIM_GO.bat 后确认（原 8765 端口被旧实例
+    占用，本次验证使用顺延端口）。
+
+
+v1.3.1　2026-12-08
+----------------------------------------------------------------
+类型：缺陷修复（可用性）
+
+问题
+  用户转换 2#行政综合楼土建.rvt（66 MB）时，点「开始转换」直接
+  报 Failed to fetch，看起来像转换失败，实际是本地服务根本没在
+  运行：排查时 8765 及相邻端口无监听，也没有 error.log /
+  server.log。最常见成因是直接双击 web\index.html（地址栏为
+  file://），页面能显示、能拖文件，但 fetch('/convert') 会被解析
+  成 file:///convert，浏览器必然拒绝。
+
+  经复核，转换引擎与 HTTP 链路本身完全正常：
+    · 引擎直转同文件：5.06 s，退出码 0，28106 构件 / 442 带几何
+      构件 / 73956 三角面，被丢弃大平面 0 个；
+    · 模拟浏览器 POST 66 MB：HTTP 200，4.9 s，产出 glb 约 2.1 MB。
+
+改动
+  web/index.html
+    · 新增 checkServer()：页面打开即探测 /health，并区分三种情况
+      给明确指引 —— 以 file:// 打开、服务窗口已被关闭、缺少
+      bin\cli\RVTconverter.exe。
+    · 新增顶部红框 #warnbar / #warntitle / #warnmsg（配套 .warnbar
+      样式），替代原先的一句英文报错。
+    · 「开始转换」按钮增加服务状态门控：serverOk 为假时按钮禁用；
+      点击时先复查一次服务，不可用就直接说明原因并退出。
+    · 转换异常处理区分网络类错误：Failed to fetch / NetworkError /
+      Load failed 统一翻译成「本地服务没有响应，请重新双击启动
+      转换器.bat」，原始错误仍写入日志区备查。
+    · 下载失败的备用链接改用固定 id #fallbackLink，重复失败时复用
+      同一个元素，不再往结果区反复追加。
+    · 窗口重新获得焦点时复查一次服务状态。
+
+  README.txt
+    · 版本号 v1.3 → v1.3.1。
+    · FAQ 新增一条：什么情况会出现 Failed to fetch，以及正确的
+      启动方式。
+
+验证
+  · py -3 server.py 与 python server.py 两条启动路径均正常，
+    /health 返回 {"ok":true,"exe":true,"repair":true}。
+  · 行内脚本通过语法检查；服务端返回的页面已包含新增红框。
+  · repair_slab.repair() 用用户提供的同名 FBX 试跑，返回 0 处
+    需修补（该模型 refused=0，符合预期），修补链路无异常。
+
+
+v1.3 及更早
+----------------------------------------------------------------
+未留存成体系的更新记录，仅在 README 中留有零散线索（例：v1.2
+将整文件下载改为 1 MB 分块、逐块校验并自动重试，以解决大文件
+下载中途断连）。此后版本一律按本文件约定记录。
