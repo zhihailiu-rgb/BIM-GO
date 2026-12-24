@@ -98,10 +98,8 @@
 /* 中央工具条：不带独立背景，与胶囊同一体 */
 .helm-toolbar { display: flex; align-items: center; gap: 8px; height: 52px; flex: none; }
 .helm-brand { display: flex; align-items: center; gap: 4px; }
-.helm-wordmark { height: 18px; width: auto; display: block;
-  filter: brightness(1.8) saturate(.95) drop-shadow(0 0 6px rgba(79,209,255,.35)); }
-.brand-dot { width: 6px; height: 6px; border-radius: 50%; background: #3ee08a;
-  box-shadow: 0 0 8px #3ee08a; }
+.helm-wordmark { height: 24px; width: auto; display: block;
+  filter: drop-shadow(0 0 6px rgba(79,209,255,.25)); }
 .tool-row { display: flex; align-items: center; gap: 7px; }
 .tool {
   width: 34px; height: 34px; flex: none; border-radius: 50%; padding: 0;

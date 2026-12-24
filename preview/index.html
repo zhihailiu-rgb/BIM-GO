@@ -22,9 +22,9 @@
   }
   #topbar .logo { font-weight: 700; font-size: 17px; letter-spacing: .5px; white-space: nowrap; }
   #topbar .logo .dot { color: var(--accent); text-shadow: 0 0 14px var(--accent-glow); }
-  /* v3.7.8：左上角用 BIM·GO 字母 LOGO（提亮深蓝部分以适配深色顶栏） */
-  #topbar .brand-mark { height: 26px; width: auto; display: block;
-    filter: brightness(1.75) saturate(.95) drop-shadow(0 0 8px rgba(79,209,255,.35)); }
+  /* v3.30.0：左上角使用新版 BIM-GO 透明底 LOGO */
+  #topbar .brand-mark { height: 30px; width: auto; display: block;
+    filter: drop-shadow(0 0 8px rgba(79,209,255,.25)); }
   #topbar .spacer { flex: 1; }
   #fileName { color: var(--text-dim); font-size: 12.5px; font-family: var(--mono);
     max-width: 32vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -304,7 +304,7 @@
 
         <!-- 中央：品牌标识 + 8 个功能按钮 -->
         <div class="helm-toolbar">
-          <div class="helm-brand"><img src="assets/bimgo_wordmark.png" alt="BIM·GO" class="helm-wordmark"><span class="brand-dot"></span></div>
+          <div class="helm-brand"><img src="assets/bimgo_wordmark.png" alt="BIM-GO" class="helm-wordmark"></div>
           <div class="helm-vsep"></div>
           <div class="tool-row">
             <button class="tool active" data-fly="flyDisplay">◐<span class="tip">显示</span></button>
