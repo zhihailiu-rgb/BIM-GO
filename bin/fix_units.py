@@ -22,6 +22,11 @@ import sys
 from inject_props import display_value
 from zh_fields import translate_key
 
+# v3.30.7：管井「可见性」组（原生 m_groupElemId=-5000186，旧版误归「其他」）
+VISIBILITY_ORDER = ("600", "700", "800", "废", "污", "燃", "电", "给", "雨")
+VISIBILITY_KEYS = set(VISIBILITY_ORDER)
+VISIBILITY_ZH = {"Yes": "是", "No": "否", "True": "是", "False": "否"}
+
 
 def patch_glb(glb_path, csv_path):
     if not os.path.isfile(glb_path) or not os.path.isfile(csv_path):
@@ -101,6 +106,38 @@ def patch_glb(glb_path, csv_path):
                         changed = True
                     except ValueError:
                         pass
+            # v3.30.7：把管井可见性字段从「其他」迁到「可见性」组，Yes/No 中文化
+            src_other = grouped.get("其他")
+            if isinstance(src_other, dict):
+                vis = grouped.get("可见性")
+                for vk in VISIBILITY_KEYS:
+                    if vk in src_other:
+                        val = src_other.pop(vk)
+                        if isinstance(val, str) and val in VISIBILITY_ZH:
+                            val = VISIBILITY_ZH[val]
+                        if vis is None:
+                            vis = {}
+                            grouped["可见性"] = vis
+                        vis[vk] = val
+                        zh[vk] = val
+                        changed = True
+                if not src_other:
+                    grouped.pop("其他", None)
+            vis = grouped.get("可见性")
+            if isinstance(vis, dict):
+                for vk, val in list(vis.items()):
+                    if isinstance(val, str) and val in VISIBILITY_ZH:
+                        vis[vk] = VISIBILITY_ZH[val]
+                        zh[vk] = VISIBILITY_ZH[val]
+                        changed = True
+                # 按 Revit 面板顺序排列 600/700/800/废/污/燃/电/给/雨
+                ordered_vis = {k: vis[k] for k in VISIBILITY_ORDER if k in vis}
+                for k, v in vis.items():
+                    if k not in VISIBILITY_ORDER:
+                        ordered_vis[k] = v
+                if list(vis.keys()) != list(ordered_vis.keys()):
+                    grouped["可见性"] = ordered_vis
+                    changed = True
             # 机械组「系统分类」置顶
             mech = grouped.get("机械")
             if isinstance(mech, dict) and mech:

@@ -57,6 +57,7 @@ GROUP_MAP = {
     "Fire Protection": "消防", "Risers": "立管", "Supports": "支撑",
     "Construction": "构造", "Data": "数据", "Display": "显示",
     "Advanced": "高级", "Other": "其他", "Invalid group": "其他",
+    "Visibility": "可见性",
 }
 
 # 内置参数英文名 -> Revit 属性面板一级分组（对应 properties.jsonl 的 m_groupElemId）
