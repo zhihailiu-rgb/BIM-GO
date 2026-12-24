@@ -1367,7 +1367,41 @@
     el.style.display = 'block';
   }
 
+  // v3.33.0：搜索框支持按节点名 / element_id 直接定位构件
+  //   element_3327467_p1 / element_3327467 / 3327467 → 选中 + 相机聚焦 + 右侧属性面板
+  function locateByElementQuery(raw) {
+    if (!currentModel) return false;
+    var q = String(raw || '').trim();
+    if (!/^(element[_-]?)?\d{3,}([_-][a-z0-9]+)?$/i.test(q)) return false;
+    var s = q.toLowerCase();
+    var idm = q.match(/\d{3,}/);
+    var eid = idm ? idm[0] : '';
+    var exact = null, byId = null;
+    currentModel.traverse(function (o) {
+      if (!o.isMesh) return;
+      var nm = String(o.name || '').toLowerCase();
+      var oeid = String((o.userData && o.userData.element_id) || '');
+      if (!exact && nm === s) exact = o;
+      if (!byId && eid && oeid === eid && !/_p\d+$/i.test(nm)) byId = o;
+    });
+    var target = exact || byId;
+    if (!target) return false;
+    // 若当前被树勾选/筛选隐藏，先恢复其自身可见性，保证定位后能看到
+    if (target.visible === false) {
+      target.userData.cbxVisible = true;
+      applyVisibility();
+      refreshTreeChecks();
+    }
+    selectObject(target);
+    try { frameObject(new THREE.Box3().setFromObject(target)); } catch (e) { /* ignore */ }
+    var hidden = (target.visible === false);
+    setStatus('已定位构件：' + (target.name || '') + (hidden ? '（当前筛选下不可见）' : ''));
+    return true;
+  }
+
   function treeSearch(q) {
+    // 输入 element 节点名 / id 时优先按构件定位（命中后不做树文本过滤，保持树原样）
+    if (locateByElementQuery(q)) { searchQuery = ''; return; }
     searchQuery = (q || '').trim().toLowerCase();
     refreshTreeRowDisplay();
   }
