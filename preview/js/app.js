@@ -82,6 +82,28 @@
   var dimMeta = { floors: [], discs: [], levels: [], systems: [] };
   var dimCounts = { f: {}, d: {}, l: {} };
   var searchQuery = '';
+  // v3.32.0：专业/系统页签筛选时，管井按「可见性」组勾选联动显隐（不新增筛选入口）
+  var WELL_PROFILE_KEYS = ['污', '废', '给', '雨', '燃', '电', '消'];
+  // 系统类型（或分类）→ 可见性专业项（消防前缀规则先于给水，避免「消火栓给水」被当成生活给水）
+  var WELL_TYPE_RULES = [
+    [/污水/, '污'],
+    [/废水/, '废'],
+    [/雨水/, '雨'],
+    [/喷淋|消火栓|消防/, '消'],
+    [/给水|冷水|热水/, '给'],
+    [/燃气|煤气|天然气/, '燃'],
+    [/电气|强电|弱电|照明|桥架|电缆|通信|配电/, '电']
+  ];
+  // 系统类型缺失时（旧模型 / '$'）回退：系统名称前缀 → 可见性专业项
+  var WELL_PREFIX_RULES = [
+    [/^W\b|^W\s*\d/i, '污'],
+    [/^F\b|^F\s*\d/i, '废'],
+    [/^Y\b|^Y\s*\d/i, '雨'],
+    [/^XH\b|^Xs\b|^ZP\b/i, '消'],
+    [/^J\b|^J\s*\d|^Jz\b/i, '给'],
+    [/^ZJ\b|^RG\b|^RH\b/i, '燃'],
+    [/^TX\b|^LD\b/i, '电']
+  ];
   // 惰性构建（v2.9）：大数据量构件树按需展开，避免上万 DOM 节点卡死。
   var LAZY_LIMIT = 300;                                 // 超过此数量的子节点延迟到展开时建
   var lazyBuilders = {};                                // lazyKey -> function 延迟建子函数
@@ -1273,8 +1295,11 @@
 
   function treeSetAll(visible) {
     // 遍历模型全部节点（含未建 DOM 的惰性节点），保证全选真正覆盖所有构件
+    // v3.32.0：只改真实构件节点（mesh / 带 element_id），不再把场景根与中间 Group 置 false，
+    //          否则「全不选后再单独勾一个分组」会被祖先 cbx 级联永久挡住。
     if (currentModel) currentModel.traverse(function (o) {
-      if (o.userData) o.userData.cbxVisible = visible;
+      if (!o.userData) return;
+      if (o.isMesh || o.userData.element_id) o.userData.cbxVisible = visible;
     });
     applyVisibility();
     refreshTreeChecks();
@@ -1565,6 +1590,84 @@
     return String(key);
   }
 
+  // ======== v3.32.0：专业 / 系统页签筛选 → 管井按「可见性」组联动显隐 ========
+  function wellIsYes(v) {
+    return v === true || v === 1 || v === '是' || v === 'Yes' || v === 'True';
+  }
+  function nodeVisibility(o) {
+    var u = o.userData || {};
+    var g = u.revit_properties_grouped || {};
+    if (g['可见性'] && typeof g['可见性'] === 'object') return g['可见性'];
+    // 兼容旧 GLB：单字复选字段可能平铺在 revit_properties_zh / revit_properties
+    var flat = u.revit_properties_zh || u.revit_properties || {};
+    var out = null;
+    for (var i = 0; i < WELL_PROFILE_KEYS.length; i++) {
+      var k = WELL_PROFILE_KEYS[i];
+      if (flat[k] !== undefined) { out = out || {}; out[k] = flat[k]; }
+    }
+    return out;
+  }
+  function sysTextOf(o) {
+    var u = o.userData || {};
+    var g = u.revit_properties_grouped || {};
+    var mech = g['机械'] || {}, txt = g['文字'] || {};
+    return {
+      cls: String(mech['系统分类'] || u.mep_system_classification || '').trim(),
+      type: String(mech['系统类型'] || txt['系统类型'] || u.mep_system_type || '').trim(),
+      name: String(mech['系统名称'] || u.mep_system || '').trim(),
+      text: [mech['系统分类'], mech['系统类型'], mech['系统名称'],
+             txt['系统分类'], txt['系统类型'],
+             u.mep_system_classification, u.mep_system_type, u.mep_system].join(' ')
+    };
+  }
+  function wellProfilesOf(o) {
+    var t = sysTextOf(o), i;
+    // 1) 系统类型（或分类）优先：每个构件只归入一个专业，避免脏数据（如系统类型=雨水、名称=XH 2）误扩专业集合
+    var probe = (t.type && t.type !== '$') ? t.type : t.cls;
+    if (probe) {
+      for (i = 0; i < WELL_TYPE_RULES.length; i++) {
+        if (WELL_TYPE_RULES[i][0].test(probe)) return [WELL_TYPE_RULES[i][1]];
+      }
+    }
+    // 2) 回退：系统名称前缀（如 W 3 / Y 31 / Jz 2 / Xs 4 / ZJ 7）
+    if (t.name) {
+      for (i = 0; i < WELL_PREFIX_RULES.length; i++) {
+        if (WELL_PREFIX_RULES[i][0].test(t.name)) return [WELL_PREFIX_RULES[i][1]];
+      }
+    }
+    return [];
+  }
+  // 联动规则：
+  //   仅在「专业」「系统」页签启用；当系统构件存在被隐藏（即用户正在按专业/系统筛选）时：
+  //   active = 当前可见系统构件所对应的专业集合（污/废/给/雨/燃/电/消）
+  //   管井 visible = 其「可见性」为“是”的项与 active 有交集（与树勾选取交集，不覆盖全显状态）
+  function applyWellVisibilityLink() {
+    if (!currentModel) return;
+    if (currentTreeMode !== 'discipline' && currentTreeMode !== 'system') return;
+    var active = {}, hasHiddenSys = false;
+    currentModel.traverse(function (o) {
+      if (!o.isMesh) return;
+      if (nodeVisibility(o)) return;                 // 管井自身不参与统计
+      var u = o.userData || {};
+      if (!u.element_id) return;                     // 纯容器节点
+      var t = sysTextOf(o);
+      if (!t.text.trim()) return;                    // 无系统信息的建筑/结构构件不参与
+      if (o.visible === false) { hasHiddenSys = true; return; }
+      wellProfilesOf(o).forEach(function (k) { active[k] = 1; });
+    });
+    if (!hasHiddenSys) return;                       // 未形成专业/系统筛选 → 管井保持原样
+    currentModel.traverse(function (o) {
+      if (!o.isMesh) return;
+      var vis = nodeVisibility(o);
+      if (!vis) return;
+      var hit = false;
+      for (var k in vis) {
+        if (WELL_PROFILE_KEYS.indexOf(k) !== -1 && wellIsYes(vis[k]) && active[k]) { hit = true; break; }
+      }
+      o.visible = hit;                               // 以「可见性 ∩ 当前筛选专业」为准
+    });
+  }
+
   // 计算并写入最终可见性：自身 + 全部祖先的勾选状态（级联）。维度视图只重组列表，不额外过滤
   function applyVisibility() {
     if (!currentModel) return;
@@ -1572,12 +1675,15 @@
     currentModel.traverse(function (o) {
       var cbxOk = true, p = o.parent;
       while (p && p !== currentModel.parent) {
-        if (p.userData && p.userData.cbxVisible === false) { cbxOk = false; break; }
+        // v3.32.0：只认构件级祖先（mesh / element_id）的勾选，容器 Group 不参与级联
+        if (p.userData && p.userData.cbxVisible === false && (p.isMesh || p.userData.element_id)) { cbxOk = false; break; }
         p = p.parent;
       }
       var selfCbx = (o.userData.cbxVisible !== false);
       o.visible = (selfCbx && cbxOk);
     });
+    // v3.32.0：专业 / 系统页签筛选时，管井按「可见性」组联动显隐
+    applyWellVisibilityLink();
     invalidateShadows();
   }
 
@@ -2540,6 +2646,8 @@
         currentTreeMode = mode;
         Array.prototype.forEach.call($('dimMode').querySelectorAll('.seg-btn'), function (b) { b.classList.toggle('active', b === btn); });
         buildComponentTree(currentModel, currentTreeMode);
+        // v3.32.0：页签切换后重算管井可见性联动（专业/系统页签启用，其余页签恢复原显隐）
+        applyVisibility();
       });
     }
     $('floorHeight').addEventListener('input', function () {
@@ -3149,6 +3257,7 @@
           "③ 三级系统类型：realProps['系统类型'] / mep_system_type，'$'/空→'未分类型'（末级，点击框选整组）"
         ],
         rules: "sysTypeToDiscipline：燃气|gas→燃气；采暖|供暖|热水|冷冻水|冷却水|空调|通风|送风|回风|新风|排风|排烟|暖通|hvac→暖通；给排水|给水|排水|消防|喷淋|污水|雨水|废水|中水→给排水；电气|照明|桥架|电缆|配电→电气",
+        well_link: "本页签勾选/取消任一分组使系统构件被隐藏（即正在按专业/系统筛选）时，含「可见性」组的管井不再按自身分组，而按『可见性勾选项 ∩ 当前可见系统构件对应的专业（污/废/给/雨/燃/电/消）』有交集才显示；未筛选时管井按原勾选显隐。",
         caution: "v3.7.2 修复：'采暖热水供水'含'水'字，旧规则先命中给排水（错）；现暖通规则在前。"
       },
       system: {
@@ -3160,6 +3269,7 @@
           "③ 着色同源：系统类型/分类按长度降序匹配标准色（v3.7.2 近似别名表见下）"
         ],
         rules: "一级按分类排序（'未分系统'置底）；二级按系统类型 localeCompare(zh-CN) 排序",
+        well_link: "筛选出部分系统时（如仅勾「污水」），含「可见性」组的管井按『可见性勾选项 ∩ 当前可见系统对应的专业』有交集才显示，与自身系统类型分组无关；未筛选时按原勾选显隐。",
         alias_colors: "SYSTEM_ALIASES（inject_props.py）：采暖热水回水→市政高温热水回水管 RGB(255,204,153)；采暖热水供水→市政高温热水供水管 RGB(255,204,51)"
       },
       floor: {
@@ -3177,7 +3287,8 @@
     api: {
       get: "window.BIMGO_TREE_LOGIC.tabs[mode]  // mode: family|discipline|system|floor",
       detect: "构件树构建入口 buildComponentTree(root, mode)；取值函数 detectFamilyCategory/detectDiscipline/detectSystem/detectFloor",
-      source_of: "node.userData.dimSource = {family:'revit'|'inferred', disc:..., floor:...}"
+      source_of: "node.userData.dimSource = {family:'revit'|'inferred', disc:..., floor:...}",
+      well_link: "v3.32.0 管井可见性联动：applyWellVisibilityLink()（applyVisibility 调用，仅 discipline/system 页签生效）；专业映射见 WELL_TYPE_RULES / WELL_PREFIX_RULES"
     }
   };
   window.BIMGO_TREE_LOGIC = TREE_LOGIC;
@@ -3199,6 +3310,7 @@
       h.push('<ol style="margin:0 0 8px 18px; padding:0;">' + t.priority.map(function (p) { return '<li>' + p + '</li>'; }).join('') + '</ol>');
       if (t.family_name) h.push('<div><b style="color:#cfe3f0;">族名：</b>' + t.family_name + '</div>');
       h.push('<div style="margin-top:4px;"><b style="color:#cfe3f0;">规则：</b>' + t.rules + '</div>');
+      if (t.well_link) h.push('<div style="margin-top:4px; color:#7ee787;"><b>管井联动：</b>' + t.well_link + '</div>');
       if (t.alias_colors) h.push('<div style="margin-top:4px; color:#ffd479;"><b>近似着色别名：</b>' + t.alias_colors + '</div>');
       if (t.caution) h.push('<div style="margin-top:4px; color:#ff9b9b;"><b>注意：</b>' + t.caution + '</div>');
       h.push('</div>');
@@ -3207,7 +3319,8 @@
       '<b style="color:#9fe6ff;">开发人员调用</b><br>' +
       '<code style="color:#7ee787;">' + TREE_LOGIC.api.get + '</code><br>' +
       '<code style="color:#7ee787;">' + TREE_LOGIC.api.detect + '</code><br>' +
-      '<code style="color:#7ee787;">' + TREE_LOGIC.api.source_of + '</code></div>');
+      '<code style="color:#7ee787;">' + TREE_LOGIC.api.source_of + '</code><br>' +
+      '<code style="color:#7ee787;">' + TREE_LOGIC.api.well_link + '</code></div>');
     body.innerHTML = h.join('');
   }
 
