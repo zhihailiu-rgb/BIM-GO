@@ -77,6 +77,30 @@ def patch_glb(glb_path, csv_path):
                     if isinstance(fields, dict) and nk in fields and fields[nk] != nv:
                         fields[nk] = nv
                         changed = True
+            # v3.30.4：直径归机械组（Revit 面板口径）并带 mm；坡度四位小数
+            dim = grouped.get("尺寸标注")
+            if isinstance(dim, dict) and "直径" in dim:
+                dia = dim.pop("直径")
+                if "直径" not in (grouped.get("机械") or {}):
+                    grouped.setdefault("机械", {})["直径"] = (
+                        f"{round(dia, 1)} mm" if isinstance(dia, (int, float)) else dia)
+                changed = True
+            mech = grouped.get("机械")
+            if isinstance(mech, dict) and isinstance(mech.get("直径"), (int, float)):
+                mech["直径"] = f"{round(mech['直径'], 1)} mm"
+                changed = True
+            con = grouped.get("约束")
+            if isinstance(con, dict) and "坡度" in con:
+                sv = con["坡度"]
+                if isinstance(sv, (int, float)):
+                    con["坡度"] = f"{sv * 100:.4f}%"
+                    changed = True
+                elif isinstance(sv, str) and sv.endswith("%"):
+                    try:
+                        con["坡度"] = f"{float(sv[:-1]):.4f}%"
+                        changed = True
+                    except ValueError:
+                        pass
             # 机械组「系统分类」置顶
             mech = grouped.get("机械")
             if isinstance(mech, dict) and mech:

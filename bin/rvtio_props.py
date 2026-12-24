@@ -189,7 +189,7 @@ def _convert(bip, fname, v):
     if rule == "temp" and isinstance(v, (int, float)) and 150 <= v <= 800:
         return f"{round(v - 273.15, 2)} °C"
     if rule == "slope" and isinstance(v, (int, float)):
-        return f"{round(v * 100, 4)}%"
+        return f"{v * 100:.4f}%"   # v3.30.4：匹配 Revit 面板 0.0000% 四位小数格式
     emap = ENUM_RULES.get(fname)
     if emap:
         key = str(int(v)) if isinstance(v, (int, float)) and float(v).is_integer() else str(v)
