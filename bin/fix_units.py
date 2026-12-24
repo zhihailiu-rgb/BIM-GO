@@ -90,6 +90,14 @@ def patch_glb(glb_path, csv_path):
                     grouped.setdefault("机械", {})["直径"] = (
                         f"{round(dia, 1)} mm" if isinstance(dia, (int, float)) else dia)
                 changed = True
+            # v3.35.0：native_props 曾把「直径」误归「约束」组，一并迁回「机械」
+            con0 = grouped.get("约束")
+            if isinstance(con0, dict) and "直径" in con0:
+                dia0 = con0.pop("直径")
+                if "直径" not in (grouped.get("机械") or {}):
+                    grouped.setdefault("机械", {})["直径"] = (
+                        f"{round(dia0, 1)} mm" if isinstance(dia0, (int, float)) else dia0)
+                changed = True
             mech = grouped.get("机械")
             if isinstance(mech, dict) and isinstance(mech.get("直径"), (int, float)):
                 mech["直径"] = f"{round(mech['直径'], 1)} mm"

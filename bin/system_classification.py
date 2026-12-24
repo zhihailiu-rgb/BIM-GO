@@ -76,11 +76,18 @@ def extract(outdir):
     type_name = {}     # type_id -> 系统类型名
     sys_type = {}      # system_id -> type_id
     elem_sys = {}      # element_id -> system_id
+    # v3.35.0：第三通道——RbsPipingSystem.m_strName（系统名称）+ 同 owner 的
+    #   MEPSystemAnalyticalCell.m_systemClassification（内部枚举）
+    #   适用模型里没有 RbsSystemType.m_basicSystemType 记录的情况（如 修订版室外管线）
+    sys_name = {}      # system_id -> 系统名称（如 "W 15"）
+    sys_cell = {}      # system_id -> MEPSystemClassification 枚举整数
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             # 快速子串预筛，避免对 1GB 文件每行做 json.loads
             if ("m_basicSystemType" not in line and "SymbolInfo.m_name" not in line
-                    and "m_typeId" not in line and "m_idSystem" not in line):
+                    and "m_typeId" not in line and "m_idSystem" not in line
+                    and "RbsSystem.m_strName" not in line
+                    and "MEPSystemAnalyticalCell.m_systemClassification" not in line):
                 continue
             try:
                 d = json.loads(line)
@@ -102,11 +109,26 @@ def extract(outdir):
                 nm = _jtext(rec, "SymbolInfo.m_name")
                 if nm:
                     type_name[owner] = nm
-            elif cn in _SYSTEM_CLASSES and "RbsSystem.m_typeId" in rec:
-                tid = _nested_id(rec, "RbsSystem.m_typeId")
-                if tid:
-                    sys_type[owner] = str(tid)
-            elif "m_idSystem" in rec:
+            elif cn in _SYSTEM_CLASSES:
+                if "RbsSystem.m_typeId" in rec:
+                    tid = _nested_id(rec, "RbsSystem.m_typeId")
+                    if tid:
+                        sys_type[owner] = str(tid)
+                nm = _jtext(rec, "RbsSystem.m_strName")
+                if nm:
+                    sys_name[owner] = nm
+            elif any(k.endswith("m_systemClassification") for k in rec):
+                e = None
+                for k, v in rec.items():
+                    if k.endswith("m_systemClassification"):
+                        e = _jint(rec, k)
+                        break
+                if e is not None:
+                    try:
+                        sys_cell[owner] = int(e)
+                    except (TypeError, ValueError):
+                        pass
+            elif any(k.endswith("m_idSystem") or k.endswith("m_idSystem2") for k in rec):
                 sid = None
                 for k, v in rec.items():
                     if k.endswith("m_idSystem") or k.endswith("m_idSystem2"):
@@ -125,10 +147,24 @@ def extract(outdir):
         nm = type_name.get(tid)
         if nm:
             by_type_name[nm] = cls
+    # v3.35.0：系统名称 → 分类（用 MEPSystemAnalyticalCell 枚举）
+    for sid, e in sys_cell.items():
+        cls = CLASS_CN.get(e)
+        if not cls:
+            continue
+        nm = sys_name.get(sid)
+        if nm:
+            by_type_name.setdefault(nm, cls)
     for eid, sid in elem_sys.items():
         tid = sys_type.get(sid)
         if tid and tid in type_enum:
             cls = CLASS_CN.get(type_enum[tid])
+            if cls:
+                by_eid[eid] = cls
+                continue
+        e = sys_cell.get(sid)
+        if e is not None:
+            cls = CLASS_CN.get(e)
             if cls:
                 by_eid[eid] = cls
     return by_eid, by_type_name
@@ -161,26 +197,32 @@ def apply_to_glb(outdir, by_eid=None, by_type_name=None):
             ex = node.get("extras") or {}
             eid = str(ex.get("element_id") or "")
             cls = by_eid.get(eid)
+            g = ex.get("revit_properties_grouped") or {}
+            mech = g.get("机械") or {}
+            zhf = ex.get("revit_properties_zh") or {}
             if not cls:
-                g = ex.get("revit_properties_grouped") or {}
-                tname = (ex.get("mep_system_type")
-                         or (g.get("机械") or {}).get("系统类型")
-                         or (g.get("文字") or {}).get("系统类型")
-                         or (ex.get("revit_properties_zh") or {}).get("系统类型"))
-                cls = by_type_name.get(tname)
+                cands = [ex.get("mep_system_type"), mech.get("系统类型"),
+                         (g.get("文字") or {}).get("系统类型"), zhf.get("系统类型"),
+                         # v3.35.0：按系统名称兜底（RbsPipingSystem.m_strName ↔ AnalyticalCell 枚举）
+                         ex.get("mep_system"), mech.get("系统名称"), zhf.get("系统名称")]
+                for cand in cands:
+                    if cand and str(cand) != "$":
+                        cls = by_type_name.get(cand)
+                        if cls:
+                            break
             if not cls:
                 continue
             g = ex.get("revit_properties_grouped") or {}
             mech = g.setdefault("机械", {})
             zh = ex.get("revit_properties_zh") or {}
             changed = False
-            if not mech.get("系统分类"):
+            if mech.get("系统分类") in (None, "", "$"):
                 mech["系统分类"] = cls
                 changed = True
-            if not zh.get("系统分类"):
+            if zh.get("系统分类") in (None, "", "$"):
                 zh["系统分类"] = cls
                 changed = True
-            if not ex.get("mep_system_classification"):
+            if ex.get("mep_system_classification") in (None, "", "$"):
                 ex["mep_system_classification"] = cls
                 changed = True
             if changed:

@@ -393,6 +393,12 @@ def extract_props(rvt_path, cache_path=None, timeout=900):
 
 # 已知单位错误的旧值纠正规则（使缓存重放也能自愈）
 def _should_correct(fname, old, new):
+    # v3.35.0：引擎未解析的占位符（'$'）/ 空值，一律用 RvtIO 的真实值替换
+    #   （例：修订版室外管线 系统类型='$' 挡住 RvtIO 的「设计污水管道」）
+    if new in (None, "", "$"):
+        return False
+    if old is None or (isinstance(old, str) and old.strip() in ("", "$")):
+        return True
     if fname == "介质温度" and isinstance(new, str) and new.endswith(" °C"):
         s = str(old).strip()
         try:
@@ -446,6 +452,16 @@ def apply_props(outdir, props):
                                 changed = True
                             if nk not in zh or _should_correct(nk, zh[nk], v):
                                 zh[nk] = v
+                                changed = True
+                            # v3.35.0：同步顶层 mep_*（旧值 '$' / 空时用 RvtIO 真值纠正）
+                            if nk == "系统类型" and ex.get("mep_system_type") in (None, "", "$") and v:
+                                ex["mep_system_type"] = v
+                                changed = True
+                            if nk == "系统分类" and ex.get("mep_system_classification") in (None, "") and v:
+                                ex["mep_system_classification"] = v
+                                changed = True
+                            if nk == "系统名称" and ex.get("mep_system") in (None, "") and v:
+                                ex["mep_system"] = v
                                 changed = True
                     if changed:
                         ex["revit_properties_grouped"] = grouped

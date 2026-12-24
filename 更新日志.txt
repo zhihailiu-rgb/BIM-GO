@@ -8,6 +8,39 @@
   3. 版本号规则：功能或行为变化 +0.1，缺陷修复 +0.0.1。
 
 
+v3.35.0　2026-12-24
+----------------------------------------------------------------
+类型：修复（机械属性丢字段：系统分类/系统类型/直径）
+背景：修订版室外管线.glb element_539239 机械组缺「系统分类=卫生设备」
+      「系统类型=设计污水管道」，且「直径=500.0 mm」跑到「约束」；树却能按
+      「设计污水管道」分组显隐（树读扁平 zh 正确，机械组读 grouped 是错值）。
+根因：
+  1) grouped 机械.系统类型 被引擎占位符 '$' 占住，rvtio _should_correct 的
+     覆盖规则只认介质温度/对正，不认 '$' → RvtIO 正确值「设计污水管道」没写入；
+     同时 mep_system_type 顶层字段仍为 '$'；
+  2) 该模型 properties.jsonl 无 RbsSystemType.m_basicSystemType 记录，
+     system_classification 三通道全空 → 系统分类缺失（且原代码
+     `"m_idSystem" in rec` 为精确键判断、实际永远 False 的隐性 bug，
+     致 m_idSystem 关联通道从未工作）；
+  3) native_props 的 MECH 集合误含「直径」，写入「约束」组，fix_units 只把
+     「尺寸标注」的直径迁回，未覆盖「约束」。
+改动：
+  - bin/rvtio_props.py：_should_correct 新增「old 为空/'$' 用 RvtIO 真值替换」；
+    apply_props 同步 mep_system_type / mep_system_classification / mep_system；
+  - bin/system_classification.py：extract 新增第三通道——RbsPipingSystem.m_strName
+    （系统名称）+ 同 owner 的 MEPSystemAnalyticalCell.m_systemClassification 枚举
+    → 生成「系统名称→分类」并合并 by_type_name；修复 m_idSystem/m_idSystem2、
+    m_systemClassification 的 endswith 键匹配；apply_to_glb 候选补系统名称，
+    系统分类空/'$' 也覆盖；
+  - bin/native_props.py：MECH 去掉「直径」（归「机械」组）；
+  - bin/fix_units.py：把「约束.直径」也迁回「机械」并带 mm。
+验证：修订版室外管线.glb（97MB RVT，18:04 转码）热修复 654 节点/513 节点
+      带分类：539239 机械=系统分类 卫生设备 / 系统类型 设计污水管道 / 系统名称
+      W 15 / 系统缩写 W / 直径 500.0 mm / 管段 铁，铸铁 - 30 / 粗糙度 0.5 /
+      面积 44.516 / 管内底标高 -1745.4 / 剖面 1，约束组不再有直径；
+      浏览器 sel=539239 复核一致。（连接类型=常规 仍无：RVT 该内置参数引擎与
+      RvtIO 均未导出，留待 Revit MCP 在线补。）
+
 v3.34.1　2026-12-24
 ----------------------------------------------------------------
 类型：修复（工作台左上角改用 BIM-GO LOGO，并按反馈加大）
