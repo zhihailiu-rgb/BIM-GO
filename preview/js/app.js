@@ -82,6 +82,23 @@
   var dimMeta = { floors: [], discs: [], levels: [], systems: [] };
   var dimCounts = { f: {}, d: {}, l: {} };
   var searchQuery = '';
+  // v3.31.0：管井「可见性」相关专业联动筛选
+  var VIS_ORDER = ['600', '700', '800', '废', '污', '燃', '电', '给', '雨'];
+  var VIS_LABEL = { '600': '600', '700': '700', '800': '800', '废': '废(废水)', '污': '污(污水)',
+                    '燃': '燃(燃气)', '电': '电(电气)', '给': '给(给水)', '雨': '雨(雨水)' };
+  // 可见性单字项 → 对应管线的系统分类/类型/名称/系统缩写匹配规则
+  var VIS_PROFILE_RULES = {
+    '污': { text: /污水|排污|污管网|sanitary|sewer/i, prefix: /^W\b|^W\s*\d/i },
+    '废': { text: /废水|污水废|waste/i, prefix: /^F\b|^F\s*\d/i },
+    '给': { text: /给水|家用冷水|家用热水|市政给水|景观给水|冷水|热水/i, prefix: /^J\b|^J\s*\d|^Jz\b/i },
+    '雨': { text: /雨水|storm/i, prefix: /^Y\b|^Y\s*\d/i },
+    '燃': { text: /燃气|煤气|天然气|gas/i, prefix: /^ZJ\b|^RG\b|^RH\b/i },
+    '电': { text: /电气|强电|弱电|桥架|电缆|照明|通信|配电|electric|power/i, prefix: /^TX\b/i },
+    '消': { text: /消防|喷淋|消火栓|fire/i, prefix: /^XH\b|^Xs\b|^ZP\b/i }
+  };
+  var visAllKeys = [];                                  // 当前模型实际存在的可见性项
+  var visFilterKeys = [];                               // 已勾选的可见性项（空=不启用筛选）
+  var visWellCount = 0;                                 // 含「可见性」组的管井构件数
   // 惰性构建（v2.9）：大数据量构件树按需展开，避免上万 DOM 节点卡死。
   var LAZY_LIMIT = 300;                                 // 超过此数量的子节点延迟到展开时建
   var lazyBuilders = {};                                // lazyKey -> function 延迟建子函数
@@ -691,6 +708,7 @@
       }
     });
     setPerfMode(_triCount > 600000);
+    initVisFilter();                 // v3.31.0：扫描管井「可见性」组，生成相关专业联动筛选
     buildComponentTree(currentModel, currentTreeMode);
     setupAnimations(gltf.animations || []);
     setupSkeleton(currentModel);
@@ -1565,6 +1583,111 @@
     return String(key);
   }
 
+  // ======== v3.31.0：管井「可见性」相关专业联动筛选 ========
+  function visIsYes(v) {
+    return v === true || v === 1 || v === '是' || v === 'Yes' || v === 'True';
+  }
+  function nodeVisibility(o) {
+    var u = o.userData || {};
+    var g = u.revit_properties_grouped || {};
+    if (g['可见性'] && typeof g['可见性'] === 'object') return g['可见性'];
+    // 兼容旧 GLB：单字复选字段可能平铺在 revit_properties_zh / revit_properties
+    var flat = u.revit_properties_zh || u.revit_properties || {};
+    var out = null;
+    for (var i = 0; i < VIS_ORDER.length; i++) {
+      var k = VIS_ORDER[i];
+      if (flat[k] !== undefined) { out = out || {}; out[k] = flat[k]; }
+    }
+    return out;
+  }
+  function initVisFilter() {
+    var box = $('visLink'), chips = $('visChips');
+    visAllKeys = []; visFilterKeys = []; visWellCount = 0;
+    if (!box || !chips) return;
+    if (!currentModel) { box.style.display = 'none'; return; }
+    var found = {};
+    currentModel.traverse(function (o) {
+      var vis = nodeVisibility(o);
+      if (!vis) return;
+      visWellCount++;
+      for (var k in vis) {
+        if (Object.prototype.hasOwnProperty.call(vis, k) && !found[k]) found[k] = 1;
+      }
+    });
+    if (!visWellCount) { box.style.display = 'none'; return; }
+    visAllKeys = VIS_ORDER.filter(function (k) { return !!found[k]; });
+    for (var k2 in found) {
+      if (Object.prototype.hasOwnProperty.call(found, k2) && visAllKeys.indexOf(k2) === -1) visAllKeys.push(k2);
+    }
+    box.style.display = '';
+    chips.innerHTML = '';
+    visAllKeys.forEach(function (k) {
+      var b = document.createElement('button');
+      b.className = 'vis-chip'; b.type = 'button'; b.dataset.key = k;
+      b.textContent = VIS_LABEL[k] || k;
+      b.title = (VIS_LABEL[k] || k) + '：勾选后仅显示勾选了该专业的管井及对应管线';
+      chips.appendChild(b);
+    });
+    updateVisHint();
+  }
+  function updateVisHint() {
+    var hint = $('visHint');
+    if (!hint) return;
+    if (!visFilterKeys.length) {
+      hint.textContent = '共 ' + visWellCount + ' 个管井；勾选专业后联动管井与对应管线显隐';
+    } else {
+      hint.textContent = '已选 ' + visFilterKeys.join(' / ') + ' · 联动 ' + visWellCount + ' 个管井（埋地管线可隐藏地形或剖切查看）';
+    }
+  }
+  function setVisFilter(key) {
+    var i = visFilterKeys.indexOf(key);
+    if (i === -1) visFilterKeys.push(key); else visFilterKeys.splice(i, 1);
+    var chips = $('visChips');
+    if (chips) {
+      Array.prototype.forEach.call(chips.querySelectorAll('.vis-chip'), function (b) {
+        b.classList.toggle('on', visFilterKeys.indexOf(b.dataset.key) !== -1);
+      });
+    }
+    updateVisHint();
+    applyVisibility();
+  }
+  function clearVisFilter() {
+    visFilterKeys = [];
+    var chips = $('visChips');
+    if (chips) Array.prototype.forEach.call(chips.querySelectorAll('.vis-chip'), function (b) { b.classList.remove('on'); });
+    updateVisHint();
+    applyVisibility();
+  }
+  function visFilterMatch(o) {
+    var vis = nodeVisibility(o);
+    // 1) 管井：可见性勾选与所选任一命中即显示
+    if (vis) {
+      for (var i = 0; i < visFilterKeys.length; i++) {
+        if (visIsYes(vis[visFilterKeys[i]])) return true;
+      }
+      return false;
+    }
+    // 2) 纯容器/场景根节点不过滤，避免整棵场景树被隐藏
+    var u = o.userData || {};
+    if (!o.isMesh && !u.element_id) return true;
+    // 3) 仅选规格项（600/700/800）时不过滤普通管线
+    var profKeys = visFilterKeys.filter(function (k) { return !!VIS_PROFILE_RULES[k]; });
+    if (!profKeys.length) return true;
+    var g = u.revit_properties_grouped || {};
+    var mech = g['机械'] || {}, txt = g['文字'] || {};
+    var s = [mech['系统分类'], mech['系统类型'], mech['系统名称'],
+             txt['系统分类'], txt['系统类型'],
+             u.mep_system_classification, u.mep_system_type, u.mep_system].join(' ');
+    var sysName = String(mech['系统名称'] || u.mep_system || '');
+    // 无系统信息的建筑/结构等构件不参与专业过滤，避免误隐藏
+    if (!s.trim()) return true;
+    for (var j = 0; j < profKeys.length; j++) {
+      var r = VIS_PROFILE_RULES[profKeys[j]];
+      if ((r.text && r.text.test(s)) || (r.prefix && r.prefix.test(sysName))) return true;
+    }
+    return false;
+  }
+
   // 计算并写入最终可见性：自身 + 全部祖先的勾选状态（级联）。维度视图只重组列表，不额外过滤
   function applyVisibility() {
     if (!currentModel) return;
@@ -1577,6 +1700,8 @@
       }
       var selfCbx = (o.userData.cbxVisible !== false);
       o.visible = (selfCbx && cbxOk);
+      // v3.31.0：相关专业筛选叠加（不覆盖用户手动勾选）
+      if (o.visible && visFilterKeys.length) o.visible = visFilterMatch(o);
     });
     invalidateShadows();
   }
@@ -2370,6 +2495,9 @@
     removeClipHelper();
     clearMeasurements();
     selectedObject = null; selectedRow = null; isolateActive = false;
+    visAllKeys = []; visFilterKeys = []; visWellCount = 0;
+    if ($('visLink')) $('visLink').style.display = 'none';
+    if ($('visChips')) $('visChips').innerHTML = '';
     clipPlanes = []; clipMode = 'off';
     explodeTargets = []; ghostStore = null;
     if (currentModel) {
@@ -2522,6 +2650,13 @@
       setStatus('已另存：' + name);
     });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && $('pmMask') && $('pmMask').classList.contains('open')) closeFullProps(); });
+
+    // v3.31.0：管井「可见性」相关专业联动筛选
+    if ($('visChips')) $('visChips').addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('.vis-chip') : null;
+      if (b && b.dataset.key) setVisFilter(b.dataset.key);
+    });
+    if ($('visClear')) $('visClear').addEventListener('click', clearVisFilter);
 
     // 构件树
     $('treeSearch').addEventListener('input', function (e) { treeSearch(e.target.value); });
@@ -3177,7 +3312,8 @@
     api: {
       get: "window.BIMGO_TREE_LOGIC.tabs[mode]  // mode: family|discipline|system|floor",
       detect: "构件树构建入口 buildComponentTree(root, mode)；取值函数 detectFamilyCategory/detectDiscipline/detectSystem/detectFloor",
-      source_of: "node.userData.dimSource = {family:'revit'|'inferred', disc:..., floor:...}"
+      source_of: "node.userData.dimSource = {family:'revit'|'inferred', disc:..., floor:...}",
+      vis_link: "v3.31.0 管井可见性联动：initVisFilter() 扫描 revit_properties_grouped['可见性']，setVisFilter()/visFilterMatch() 在 applyVisibility() 中叠加过滤"
     }
   };
   window.BIMGO_TREE_LOGIC = TREE_LOGIC;
@@ -3207,7 +3343,8 @@
       '<b style="color:#9fe6ff;">开发人员调用</b><br>' +
       '<code style="color:#7ee787;">' + TREE_LOGIC.api.get + '</code><br>' +
       '<code style="color:#7ee787;">' + TREE_LOGIC.api.detect + '</code><br>' +
-      '<code style="color:#7ee787;">' + TREE_LOGIC.api.source_of + '</code></div>');
+      '<code style="color:#7ee787;">' + TREE_LOGIC.api.source_of + '</code><br>' +
+      '<code style="color:#7ee787;">' + TREE_LOGIC.api.vis_link + '</code></div>');
     body.innerHTML = h.join('');
   }
 
