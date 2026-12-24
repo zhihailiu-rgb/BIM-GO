@@ -1,4 +1,4 @@
-﻿BIM_GO · Revit → WEB3D GLB 交付工作台（本地版 v3.30.2）
+﻿BIM_GO · Revit → WEB3D GLB 交付工作台（本地版 v3.30.3）
 作者：刘志海 · lzh11233@163.com
 ================================================
 
@@ -218,15 +218,13 @@ Revit 属性在 GLB 里保留两份：revit_properties（英文原字段名，
 
 说明：
   · FBX 必须与 RVT 是同一个模型、同一个三维视图；
-  · 修补只在 Python 版服务下可用（装了 Python 会自动用）；
-    PowerShell 兜底版会提示不支持；
+  · 修补需本机 Python 3 服务（双击 启动BIM_GO.bat 即自动使用）；
   · 没有 FBX 也能转换，只是可能缺地面。
 
 六、常见问题
 ------------------------------------------------
 Q: 双击 bat 一闪而过？
-A: 说明启动出错。右键「在终端中打开」，手动运行
-   powershell -ExecutionPolicy Bypass -File server.ps1
+A: 说明启动出错。右键「在终端中打开」，手动运行 py -3 server.py
 
 Q: 提示端口被占用？
 A: 程序会自动顺延到 8766、8767…，以窗口里显示的地址为准。
@@ -292,8 +290,7 @@ A: 转换、属性注入、预览不需要——有 Python 优先用，没有则
 八、目录结构
 ------------------------------------------------
 启动BIM_GO.bat        双击启动（转换 + 预览）
-server.py             Python 版本地服务（优先，含属性注入）
-server.ps1            PowerShell 版本地服务（兜底）
+server.py             本地服务（含属性注入、缓存、预览路由）
 web\index.html        双页签工作台（默认 GLB 预览）
 web\convert.html      转码页签
 preview\              GLB 预览器（含离线 Three.js 库，可独立使用）

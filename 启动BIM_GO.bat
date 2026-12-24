@@ -22,7 +22,9 @@ where py >nul 2>nul
 if not errorlevel 1 goto usepy
 where python >nul 2>nul
 if not errorlevel 1 goto usepython
-goto useps
+echo   [ERROR] Python 3 not found. Please install Python 3 first.
+pause
+exit /b 1
 
 :usepy
 echo   Engine: Python (py launcher)
@@ -36,13 +38,6 @@ echo   Engine: Python
 echo   Opening browser... close this window to stop the server.
 echo.
 python "%ROOT%server.py" --port %PORT% --open
-goto end
-
-:useps
-echo   Engine: built-in PowerShell (Python not required)
-echo   Opening browser... close this window to stop the server.
-echo.
-powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%server.ps1" -Port %PORT% -Open
 goto end
 
 :end
