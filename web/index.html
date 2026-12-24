@@ -30,6 +30,7 @@
     background:linear-gradient(135deg,var(--accent),var(--accent-2));
     box-shadow:0 4px 18px rgba(79,209,255,.35);}
   .spacer{flex:1}
+  .top-tools{display:flex; align-items:center; gap:14px}
   .hint{color:var(--text-faint); font-size:12px; white-space:nowrap}
   .top-btn{ padding:7px 14px; border:1px solid var(--glass-border-hi); border-radius:8px; cursor:pointer;
     font:500 12.5px/1 var(--font); color:#04121f; white-space:nowrap;
@@ -55,10 +56,13 @@
     <button class="tab" data-tab="convert">转码</button>
   </div>
   <div class="spacer"></div>
-  <button class="top-btn" id="topOpen">打开模型</button>
-  <button class="top-btn ghost" id="topOpenDir">打开文件夹</button>
-  <span id="topFileName">未加载文件</span>
-  <span class="pill">本地离线</span>
+  <!-- v3.34.0：这些按钮只属于 GLB 预览页签，切到「转码」时隐藏 -->
+  <div class="top-tools" id="topTools">
+    <button class="top-btn" id="topOpen">打开模型</button>
+    <button class="top-btn ghost" id="topOpenDir">打开文件夹</button>
+    <span id="topFileName">未加载文件</span>
+    <span class="pill">本地离线</span>
+  </div>
 </header>
 <main>
   <iframe id="previewFrame" class="active" src="preview/index.html" title="GLB 预览"></iframe>
@@ -74,6 +78,9 @@
     tabs.forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-tab') === name); });
     previewFrame.classList.toggle('active', name === 'preview');
     convertFrame.classList.toggle('active', name === 'convert');
+    // v3.34.0：预览专属工具（打开模型/打开文件夹/文件名/本地离线）只在 GLB 预览页签显示
+    var topTools = document.getElementById('topTools');
+    if (topTools) topTools.style.display = (name === 'preview') ? 'flex' : 'none';
   }
   tabs.forEach(function(b){
     b.addEventListener('click', function(){ activate(b.getAttribute('data-tab')); });

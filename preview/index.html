@@ -5,14 +5,16 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>BIM_GO · 三维模型预览</title>
+<script>/* v3.34.0：嵌入工作台 iframe 时在首帧前标记根元素，避免本页顶栏先闪现再隐藏 */try{if(window.self!==window.top)document.documentElement.classList.add('embedded');}catch(e){}</script>
 <link rel="stylesheet" href="css/glass.css" />
 <link rel="stylesheet" href="css/helm.css" />
 <style>
   #app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
   /* 嵌入工作台 iframe 时隐藏本页顶栏，由工作台统一标题行（避免两行） */
-  body.embedded #topbar { display: none; }
+  html.embedded #topbar, body.embedded #topbar { display: none; }
+  html.embedded #leftPanel, html.embedded #rightPanel,
   body.embedded #leftPanel, body.embedded #rightPanel { top: 12px; }
-  body.embedded #panelHandle { top: 14px; }
+  html.embedded #panelHandle, body.embedded #panelHandle { top: 14px; }
 
   #topbar {
     height: 58px; flex: 0 0 58px; display: flex; align-items: center; gap: 14px;
