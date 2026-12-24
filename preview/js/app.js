@@ -637,6 +637,11 @@
 
   function onModelLoaded(gltf, fname, byteLength) {
     loadOverlayHide();   // v3.6.2：模型就绪，撤掉虚化遮罩
+    // v3.30.5：仅无 BIM_GO 作者标记的早期 GLB 才启用前端历史单位换算
+    try {
+      var _asset = gltf.parser && gltf.parser.json && gltf.parser.json.asset;
+      window.__bimLegacyUnits = !(_asset && _asset.extras && _asset.extras.author);
+    } catch (e) { window.__bimLegacyUnits = false; }
     clearModel();
     currentModel = gltf.scene || (gltf.scenes && gltf.scenes[0]);
     // 多 primitive 节点：GLTFLoader 拆成多个 Mesh，只有第一个带 extras（BIM 属性）。
@@ -2145,6 +2150,9 @@
     if (v === undefined || v === null) return '—';
     if (typeof v === 'object') return pmVal(v);
     var s = String(v).trim();
+    // v3.30.5：转码层已把公制值与单位写进 GLB extras，前端不再二次换算。
+    // 仅对明确标记的旧版（无 asset.extras.author 的早期 GLB）保留历史兼容。
+    if (window.__bimLegacyUnits !== true) return s;
     // 已是"123 mm / 90° / xx m²"形式，原样显示
     if (/(mm|cm|m²|°|度|%)$/.test(s)) return s;
     var num = parseFloat(s);
