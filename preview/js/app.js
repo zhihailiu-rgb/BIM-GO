@@ -1638,12 +1638,14 @@
     return [];
   }
   // 联动规则：
-  //   仅在「专业」「系统」页签启用；当系统构件存在被隐藏（即用户正在按专业/系统筛选）时：
+  //   在「专业」「系统」「楼层」三个含系统分组的页签启用（项目浏览器不联动）；
+  //   当系统构件存在被隐藏（即用户正在按专业/系统筛选）时：
   //   active = 当前可见系统构件所对应的专业集合（污/废/给/雨/燃/电/消）
   //   管井 visible = 其「可见性」为“是”的项与 active 有交集（与树勾选取交集，不覆盖全显状态）
   function applyWellVisibilityLink() {
     if (!currentModel) return;
-    if (currentTreeMode !== 'discipline' && currentTreeMode !== 'system') return;
+    // v3.32.1：专业 / 系统 / 楼层 三个含「系统分类/系统类型」的页签均启用联动；项目浏览器不联动
+    if (currentTreeMode !== 'discipline' && currentTreeMode !== 'system' && currentTreeMode !== 'floor') return;
     var active = {}, hasHiddenSys = false;
     currentModel.traverse(function (o) {
       if (!o.isMesh) return;
@@ -3280,7 +3282,8 @@
           "② 二级系统分类：realProps['系统分类'] / mep_system_classification，空→'未分系统'",
           "③ 三级系统类型：realProps['系统类型'] / mep_system_type，'$'/空→'未分类型'（末级，点击框选整组）"
         ],
-        rules: "floorKeySort：字母前缀相同则按数字升序（B1<B2<F1<F2）；层高滑块实时重算"
+        rules: "floorKeySort：字母前缀相同则按数字升序（B1<B2<F1<F2）；层高滑块实时重算",
+        well_link: "本页签同样含系统分类/系统类型层级：筛选出部分系统（如仅勾某系统的「污水」）时，含「可见性」组的管井按『可见性勾选项 ∩ 当前可见系统对应的专业』有交集才显示；只按楼层勾选、系统全部可见时不触发联动。"
       }
     },
     // 供开发人员调用的辅助函数
@@ -3288,7 +3291,7 @@
       get: "window.BIMGO_TREE_LOGIC.tabs[mode]  // mode: family|discipline|system|floor",
       detect: "构件树构建入口 buildComponentTree(root, mode)；取值函数 detectFamilyCategory/detectDiscipline/detectSystem/detectFloor",
       source_of: "node.userData.dimSource = {family:'revit'|'inferred', disc:..., floor:...}",
-      well_link: "v3.32.0 管井可见性联动：applyWellVisibilityLink()（applyVisibility 调用，仅 discipline/system 页签生效）；专业映射见 WELL_TYPE_RULES / WELL_PREFIX_RULES"
+      well_link: "v3.32.1 管井可见性联动：applyWellVisibilityLink()（applyVisibility 调用；discipline / system / floor 三个含系统分类的页签生效，family 不联动）；专业映射见 WELL_TYPE_RULES / WELL_PREFIX_RULES"
     }
   };
   window.BIMGO_TREE_LOGIC = TREE_LOGIC;
