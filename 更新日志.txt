@@ -8,6 +8,54 @@
   3. 版本号规则：功能或行为变化 +0.1，缺陷修复 +0.0.1。
 
 
+v3.37.1　2026-12-25
+----------------------------------------------------------------
+类型：修复（字段名残留英文；中文名与同名合并）
+背景：用户指出 GLB 中仍有 WALL_USER_HEIGHT_PARAM / SCHEDULE_LEVEL_PARAM /
+      Overall Size 等英文字段名；此前 zh_fields KEEP_ENGLISH 仍保留 ElementId/IfcClass。
+改动：
+  - bin/zh_fields.py：FIELD_ZH 新增 50+ 条实测英文键 → Revit 2020 官方中文标签
+    （LabelUtils.GetLabelFor 核对）：WALL_USER_HEIGHT_PARAM→无连接高度、
+    WALL_ATTR_ROOM_BOUNDING→房间边界、RBS_CURVE_WIDTH/HEIGHT→宽度/高度、
+    RBS_CONDUIT_*→外径/内径/直径(公称尺寸)、Phase Created/Demolished→创建/拆除的阶段、
+    Overall Size→总体大小、Free Size→可用大小 等；KEEP_ENGLISH 清空（ElementId→元素ID、
+    IfcClass→IFC类别、GlobalId/UniqueId 中文化）；同名键合并 _prefer_value（空 < 裸数字 <
+    带单位/中文文本，同级取后者）；「其他」组里与其它分组重名的原始重复参数丢弃；
+  - server.py：三条链路顺序统一为 fix_units → zh_translate → Revit API（先换算再改名）；
+  - bin/fix_units.py：丢弃引擎 elements.csv 的 Unconnected Height 列（B4-通风 681 面墙
+    与 Revit 无连接高度 0 一致：CSV=4m 实际 5m；真实值由 RvtIO/API 无连接高度提供）；
+    BOOL_NUM_KEYS 增 房间边界/随轴网移动/使用注释比例别名等。
+验证（B4-通风防排烟(3).glb，3825 节点）：纯英文键仅剩 MaxHeight13/MaxWidth34（Revit 族
+      参数原本就是英文名，API 导出同名，保留原样）；词条 3733442 干净。室外管线、
+      另两个缓存 GLB 英文键清零。
+v3.37.0　2026-12-25
+----------------------------------------------------------------
+类型：修复（Revit 打开 B4-通风防排烟(3).rvt 后对照全量参数：布尔/单位/系统归属）
+背景：Revit 2020 新打开 B4-通风防排烟(3)（13778 元素 / 3825 节点 / 61511 个字段值），
+      全量字段 0 缺失，但值文本 14058 处不一致，归类出 3 类真问题。
+根因与改动：
+  1) 布尔值英文：11932 处 Yes/No/True/False 与 结构=0/1 — fix_units.normalize_value
+     全局转 是/否（含布尔字段 0/1）；_full_override 增「API 值为是/否 且 旧值
+     Yes/No/True/False/0/1 → 覆盖」；
+  2) 英尺裸值：2793 处 RvtIO 原生英尺（墙高 16.404、出口中心B2 9.8425、顶部偏移 -15.748、
+     跨度方向 -0.5387 rad…）— fix_units RAW_FEET_KEYS/RAW_ANGLE_KEYS 换算为 mm/度；
+     inject_props LENGTH_HINTS 增 出口中心/分支中心/变径起点/门框投影/窗嵌入/墙高度参数，
+     ANGLE_KEYS 增 跨度方向/Span Direction；_full_override 增通用单位量级校验
+     （无单位旧值 ×304.8/×1000/×180/π/×100 ≈ API 带单位值 → 采用 API 值）；
+  3) 系统名称陈旧：element_3733442 在 RVT 保存值为「机械 排风 1」，实时 MEPSystem 为
+     「机械 防排烟系统 1」— _full_override 对 系统名称/分类/类型/缩写 以 Revit API 为准，
+     apply_full_props_to_glb 顶层 mep_system* 同步覆盖；另增「纯整数枚举码 → API 文本
+     标签」覆盖（结构用途 0→非承重、定位线 2→面层面: 外部）；
+  4) 缓存缺口：revit_api_full_v2.json 未随缓存落地、缓存命中不重放 — server.py 写入缓存时
+     一并复制，命中时重放（离线可用）；缓存键 props v3.29 → v3.37 使旧缓存失效重算；
+  5) 设计选项 Main Model → 主模型。
+验证（B4-通风防排烟(3).glb，3825 节点 / 61511 字段值）：
+  - Revit 全参数缺失 0/61511；剩 8217 处为±1 或 <1% 的显示精度格式（如 325 mm vs 325.0、
+    4038 vs 4037.5）、2617 处 设计选项 -1 vs 主模型（面板显示主模型）；
+  - 3733442 系统名称=机械 防排烟系统 1；3694797 出口中心B2=3000.0 mm / 分支中心H3=2950.0 mm；
+    2530943 无连接高度=5000 / 结构=否 / 墙高度 5000.0 mm；缓存 GLB 已热修并回写
+    revit_api_full_v2.json。备份包未动（改前已备份 v3.35.0）。
+
 v3.36.0　2026-12-25
 ----------------------------------------------------------------
 类型：功能/修复（Revit API 全量参数 v2 + 防串模校验 + 单位/顺序修复）

@@ -50,7 +50,7 @@ LENGTH_KEYS = {
 }
 FT_TO_MM = 304.8
 # 角度类（弧度→度）、面积类（ft²→m²，仅无单位标注的 JSONL 源字段）
-ANGLE_KEYS = ("角度", "Angle")
+ANGLE_KEYS = ("角度", "Angle", "跨度方向", "Span Direction", "FLOOR_PARAM_SPAN_DIRECTION")
 AREA_KEYS = ("Area", "NetSurfaceArea", "GrossSurfaceArea")   # v3.28.4：不再误伤已带 (m²) 的公制列
 # 长度类关键词（无单位标注的族参数，英尺→mm）
 LENGTH_HINTS = (
@@ -58,6 +58,8 @@ LENGTH_HINTS = (
     "卡箍", "公称", "管件", "套管", "法兰", "延伸", "中心至", "中心到", "尺寸", "间距", "深度",
     "车位长", "车位宽", "车尾宽", "带宽", "车位线厚", "车位线宽", "中心半径", "长度1", "长度2",
     "井内壁", "井盖",   # v3.36.0：检查井族参数（英尺→mm），井盖内壁由"井盖"覆盖
+    # v3.37.0：风管/管件族参数（B4-通风实测，英尺→mm）
+    "出口中心", "分支中心", "变径起点", "门框投影", "窗嵌入", "墙高度参数",
     "Diameter", "Radius", "Length", "Width", "Height", "Thickness", "Offset", "Distance",
 )
 import re as _re

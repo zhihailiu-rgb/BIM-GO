@@ -902,7 +902,7 @@ class Handler(BaseHTTPRequestHandler):
             "meponly": q.get("meponly", "0"),
             "fbxhash": q.get("fbxhash", ""),   # v3.6.3：FBX 纳入缓存键，避免重复修补
             "deepflow": "v2",                  # v3.7.1：全量类型识别后升版，避免命中旧规则缓存
-            "props": "v3.29",                  # v3.29.0：元素表公制单位口径修复+机械组系统分类置顶
+            "props": "v3.37",                  # v3.37.0：布尔是/否+英尺族参数换算+系统归属 API 权威覆盖
         }
         try:
             key = cache_key(src, cache_params)
@@ -944,20 +944,29 @@ class Handler(BaseHTTPRequestHandler):
                     apply_system_classification(outdir, os.path.dirname(outdir))
                 except Exception:  # noqa: BLE001
                     pass
-                # v3.22.0：缓存命中也做字段名中文化（旧缓存 GLB 可能含 Pipe Segment 等英文名）
+                # v3.29.0：缓存命中重算元素表公制单位（修复旧缓存面积/长度错值）
+                apply_fix_units(outdir)
+                # v3.22.0/v3.37.1：字段名中文化放在 fix_units 之后（原始英尺英文参数先换算再改名）
                 if zh_translate_glb:
                     try:
                         zh_translate_glb(outdir)
                     except Exception:  # noqa: BLE001
                         pass
-                # v3.29.0：缓存命中重算元素表公制单位（修复旧缓存面积/长度错值）
-                apply_fix_units(outdir)
                 # v3.36.0：缓存命中重放 Revit API 全量属性（放在 fix_units 之后，避免被 CSV 回写覆盖）
                 try:
                     if revit_api_apply:
                         apply_revit_api_classification(outdir, src, os.path.dirname(outdir))
                 except Exception:  # noqa: BLE001
                     pass
+                # v3.37.0：缓存命中重放 Revit API 全量属性 v2（缓存目录已存 revit_api_full_v2.json，
+                # 不依赖 Revit 是否仍打开该模型）
+                try:
+                    _full_cache = os.path.join(hit, "revit_api_full_v2.json")
+                    if revit_api_full_apply and os.path.isfile(_full_cache):
+                        with open(_full_cache, encoding="utf-8-sig") as fh:
+                            revit_api_full_apply(outdir, json.load(fh))
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[警告] 缓存命中 Revit 全量属性重放跳过：{exc}", file=sys.stderr)
                 with LOCK:
                     JOBS[job] = outdir
                     while len(JOBS) > 12:
@@ -1102,11 +1111,11 @@ class Handler(BaseHTTPRequestHandler):
         print(f"[计时] system_classification {round(time.time()-_pt,1)}s", file=sys.stderr)
         if _cls_hits:
             print(f"[系统分类] RVT 枚举注入 {_cls_hits} 个节点", file=sys.stderr)
-        # v3.20.0：英文字段名批量中文化（全局覆盖，含引擎/RvtIO 来源）
-        if zh_translate_glb:
-            zh_translate_glb(outdir)
         # v3.29.0：按修正后的单位口径重算元素表属性 + 机械组系统分类置顶
         apply_fix_units(outdir)
+        # v3.20.0/v3.37.1：英文字段名批量中文化（放在 fix_units 之后：原始英尺英文参数先换算再改名）
+        if zh_translate_glb:
+            zh_translate_glb(outdir)
         # v3.19.0/v3.36.0：Revit 原生 API 补全量属性放最后——fix_units 会按 elements.csv
         # 重写数值（会把 API 纠正过的管件公称直径/角度、中文类别覆盖回旧值），必须在其后
         _pt = time.time()
@@ -1172,6 +1181,13 @@ class Handler(BaseHTTPRequestHandler):
                     shutil.copyfile(_cls_src, os.path.join(CACHE, key, "system_classification.json"))
                 except Exception as exc:  # noqa: BLE001
                     print(f"[警告] 缓存属性写入失败：{exc}", file=sys.stderr)
+            # v3.37.0：Revit API 全量属性 v2 一并写入缓存（命中时可离线重放）
+            _full_src = os.path.join(os.path.dirname(outdir), "revit_api_full_v2.json")
+            if os.path.isfile(_full_src):
+                try:
+                    shutil.copyfile(_full_src, os.path.join(CACHE, key, "revit_api_full_v2.json"))
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[警告] 缓存全量属性写入失败：{exc}", file=sys.stderr)
         status_set(job, "done", name=name, elapsed=elapsed, engine_secs=engine_secs,
                    post_secs=post_secs, phase_label="完成")
         self.send_json(result)
@@ -1234,12 +1250,12 @@ class Handler(BaseHTTPRequestHandler):
         # v3.25.0：修补重写后恢复原生兜底 / 离线系统分类 / 字段中文化
         apply_native_props(outdir, os.path.dirname(outdir))
         apply_system_classification(outdir, os.path.dirname(outdir))
-        if zh_translate_glb:
+        apply_fix_units(outdir)                   # v3.29.0：修补后重算单位并置顶系统分类
+        if zh_translate_glb:                      # v3.37.1：先换算后中文化
             try:
                 zh_translate_glb(outdir)
             except Exception:  # noqa: BLE001
                 pass
-        apply_fix_units(outdir)                   # v3.29.0：修补后重算单位并置顶系统分类
         # v3.36.0：Revit API 全量属性放 fix_units 之后（避免被 CSV 回写覆盖）
         apply_revit_api_classification(outdir, _repair_src, os.path.dirname(outdir))
         apply_author_meta(outdir)                # v3.7.6：修补重写后恢复作者署名

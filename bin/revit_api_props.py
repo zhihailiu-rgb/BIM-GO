@@ -284,18 +284,31 @@ def _has_cjk(s):
 
 
 def _full_override(nk, old, new):
-    """v3.36.0：全量通道对已有值的纠正判定（实验对照 Revit API 得出）。
+    """v3.36.0/v3.37.0：全量通道对已有值的纠正判定（实验对照 Revit API 得出）。
 
     1) 英文类别/族 → 中文（引擎出 Pipe Fittings / Pipe Types，Revit 面板为 管件/管道类型）；
-    2) 使用注释比例 0/1 → 是/否；
-    3) 管件「公称直径/角度」实例值缺失时引擎写的是类型默认值（如 50mm/50° 而 Revit
-       实例为 175mm/27°）→ 数值偏差 >2% 时以 Revit API 为准。
+    2) 使用注释比例 0/1 → 是/否；任意布尔字段 Yes/No/True/False/0/1 → 是/否；
+    3) 系统归属四字段（系统名称/分类/类型/缩写）以 Revit API 实时值为准——RVT 保存的
+       属性可能是陈旧值（B4-通风 3733442 保存为「机械 排风 1」，实时属于「机械 防排烟系统 1」）；
+    4) 管件「公称直径/角度」实例值缺失时引擎写的是类型默认值 → 数值偏差 >2% 以 API 为准；
+    5) 通用单位/量级校验：旧值为无单位裸数字、API 为带单位显示串且换算吻合
+       （英尺→mm：×304.8；米→mm：×1000；弧度→度：×180/π；比例→%：×100）→ 采用 API 值
+       （例：B4-通风管件族参数 出口中心B2 9.8425 → 3000 mm）。
     """
     olds = str(old or "").strip()
     news = str(new or "").strip()
     if not news or olds == news:
         return False
     if olds in ("", "$"):
+        return True
+    # v3.37.0：布尔值是/否（引擎/RvtIO 写 Yes/No/True/False/0/1）
+    if news in ("是", "否") and olds in ("Yes", "No", "True", "False", "0", "1"):
+        return True
+    # v3.37.1：枚举代码（纯整数）→ API 本地化文本标签（结构用途 0 → 非承重、定位线 2 → 面层面: 外部）
+    if olds.lstrip("-").isdigit() and _num_unit(news) is None:
+        return True
+    # v3.37.0：系统归属以 Revit API 实时值为准（RVT 保存值可能陈旧）
+    if nk in ("系统名称", "系统分类", "系统类型", "系统缩写") and news != olds:
         return True
     # 类别/族/族与类型：Revit API 是最新族名与中文类别（引擎值可能是英文或类型名）
     if nk in ("类别", "族") and _has_cjk(news) and news != olds:
@@ -311,6 +324,22 @@ def _full_override(nk, old, new):
             nb, ub = b
             if (ua == ub or not ua or not ub) and abs(na - nb) > max(abs(nb) * 0.02, 0.5):
                 return True
+    # v3.37.0：通用单位/量级校验（无单位裸数字 → API 带单位显示串）
+    a, b = _num_unit(olds), _num_unit(news)
+    if a and b:
+        na, ua = a
+        nb, ub = b
+        if not ua and ub:
+            cands = []
+            if ub.startswith("mm") or ub.startswith("m"):
+                cands += [na * 304.8, na * 1000.0]
+            if ub.startswith("°") or ub.startswith("度"):
+                cands.append(na * 180 / 3.141592653589793)
+            if ub == "%":
+                cands.append(na * 100.0)
+            for c in cands:
+                if abs(c - nb) <= max(0.6, abs(nb) * 0.01):
+                    return True
     return False
 
 
@@ -384,15 +413,15 @@ def apply_full_props_to_glb(outdir, props):
                 if nk not in zh or _should_correct(nk, zh[nk], v) or _full_override(nk, zh[nk], v):
                     zh[nk] = v
                     changed = True
-                if nk == "系统类型" and ex.get("mep_system_type") in (None, "", "$") and v:
-                    ex["mep_system_type"] = v
-                    changed = True
-                if nk == "系统分类" and ex.get("mep_system_classification") in (None, "", "$") and v:
-                    ex["mep_system_classification"] = v
-                    changed = True
-                if nk == "系统名称" and ex.get("mep_system") in (None, "") and v:
-                    ex["mep_system"] = v
-                    changed = True
+                # v3.37.0：顶层 mep_* 同步——空/'$' 或已被 API 覆盖（陈旧值纠正）时更新
+                top_key = {"系统类型": "mep_system_type",
+                           "系统分类": "mep_system_classification",
+                           "系统名称": "mep_system"}.get(nk)
+                if top_key and v:
+                    cur = ex.get(top_key)
+                    if cur in (None, "", "$") or _full_override(nk, cur, v):
+                        ex[top_key] = v
+                        changed = True
             if changed:
                 ex["revit_properties_grouped"] = g
                 ex["revit_properties_zh"] = zh

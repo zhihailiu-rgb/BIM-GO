@@ -180,10 +180,64 @@ FIELD_ZH = {
     "OMNICLASS_CODE": "OmniClass编码",
     "OMNICLASS_DESCRIPTION": "OmniClass说明",
     "MEP_EQUIPMENT_CLASSIFICATION": "设备分类",
+    # v3.37.1：实测 B4-通风防排烟 / 修订版室外管线 仍为英文的 RvtIO/引擎字段，
+    # 中文名取自 Revit 2020 LabelUtils.GetLabelFor(BuiltInParameter) 官方标签。
+    "WALL_ATTR_ROOM_BOUNDING": "房间边界", "WALL_USER_HEIGHT_PARAM": "无连接高度",
+    "WALL_HEIGHT_TYPE": "顶部约束", "WALL_KEY_REF_PARAM": "定位线",
+    "WALL_BASE_CONSTRAINT": "底部约束", "WALL_CROSS_SECTION": "横截面",
+    "WALL_STRUCTURAL_USAGE_PARAM": "结构用途", "WALL_TOP_OFFSET": "顶部偏移",
+    "SCHEDULE_LEVEL_PARAM": "标高", "FAMILY_LEVEL_PARAM": "标高",
+    "SCHEDULE_TOP_LEVEL_PARAM": "顶部标高", "SCHEDULE_BASE_LEVEL_PARAM": "底部标高",
+    "FAMILY_TOP_LEVEL_PARAM": "顶部标高", "FAMILY_BASE_LEVEL_PARAM": "底部标高",
+    "CURTAIN_WALL_PANEL_HOST_ID": "主体名称",
+    "INSTANCE_HEAD_HEIGHT_PARAM": "顶高度", "INSTANCE_SILL_HEIGHT_PARAM": "底高度",
+    "INSTANCE_MOVES_WITH_GRID_PARAM": "随轴网移动",
+    "FLOOR_HEIGHTABOVELEVEL_PARAM": "自标高的高度偏移",
+    "FLOOR_PARAM_SPAN_DIRECTION": "跨方向", "FLOOR_PARAM_IS_STRUCTURAL": "结构",
+    "RBS_HYDRAULIC_DIAMETER_PARAM": "水力直径", "RBS_EQ_DIAMETER_PARAM": "当量直径",
+    "RBS_CURVE_HEIGHT_PARAM": "高度", "RBS_CURVE_WIDTH_PARAM": "宽度",
+    "RBS_FAMILY_CONTENT_OFFSET_WIDTH": "偏移宽度", "RBS_FAMILY_CONTENT_OFFSET_HEIGHT": "偏移高度",
+    "RBS_FAMILY_CONTENT_ANNOTATION_DISPLAY": "使用注释比例",
+    "STRUCTURAL_ELEVATION_AT_BOTTOM_SURVEY": "底部高程测量",
+    "STRUCTURAL_ELEVATION_AT_TOP_SURVEY": "顶部高程测量",
+    "STRUCTURAL_ANALYZES_AS": "分析为",
+    "RBS_CTC_TOP_ELEVATION": "顶部高程", "RBS_CTC_BOTTOM_ELEVATION": "底部高程",
+    "RBS_CONDUIT_OUTER_DIAM_PARAM": "外径", "RBS_CONDUIT_INNER_DIAM_PARAM": "内径",
+    "RBS_CONDUIT_DIAMETER_PARAM": "直径(公称尺寸)",
+    "RBS_CABLETRAY_WIDTH_PARAM": "宽度", "RBS_CABLETRAY_HEIGHT_PARAM": "高度",
+    "RBS_CABLETRAY_RUNGSPACE": "横档间距",
+    # 引擎元素表列名 / RvtIO 旧中文别名 → 统一面板名
+    "Base Constraint": "底部约束", "Top Constraint": "顶部约束", "Top Level": "顶部标高",
+    "Structural Usage": "结构用途", "Room Bounding": "房间边界",
+    "Phase Created": "创建的阶段", "Phase Demolished": "拆除的阶段",
+    "Overall Size": "总体大小", "Free Size": "可用大小",
+    "Unconnected Height (m)": "未连接高度 (m)", "墙高度参数": "无连接高度",
+    "跨度方向": "跨方向",
+    "Host Id": "主体名称",
+    "Export to IFC": "导出到 IFC", "IfcGUID": "IFC全局ID",
 }
 
-# 这些是标识性元数据，保持英文原名更利于 WEB3D 开发人员对接
-KEEP_ENGLISH = {"ElementId", "GlobalId", "UniqueId", "IfcClass"}
+# v3.37.1：不再保留英文字段名（用户要求全部中文化）；保留空集合以兼容旧引用
+KEEP_ENGLISH = set()
+
+
+def _value_rank(v):
+    """合并同名键时的优先级：空 < 裸数字/Yes-No 布尔 < 带单位/中文文本。"""
+    if v is None:
+        return 0
+    s = str(v).strip()
+    if s in ("", "$", "None"):
+        return 0
+    if s in ("Yes", "No", "True", "False"):
+        return 1
+    if re.match(r"^-?\d+(?:\.\d+)?$", s):
+        return 1
+    return 2
+
+
+def _prefer_value(old, new):
+    """同名键冲突：取「更像本地化显示值」的那个，同级取后出现的。"""
+    return new if _value_rank(new) >= _value_rank(old) else old
 
 
 # 少数确定安全的「值」映射。只做全局唯一、无歧义的：
@@ -286,21 +340,37 @@ def translate_glb_fields(outdir):
                     if not isinstance(bag, dict):
                         continue
                     if holder == "revit_properties_grouped":
+                        # v3.37.1：节点内全部分组键集合（用于丢弃「其他」组里与
+                        # 尺寸标注等已中文化字段重名的原始重复参数，如线管外径）
+                        all_keys_by_group = {
+                            g: set(f.keys()) for g, f in bag.items() if isinstance(f, dict)}
                         for gname, fields in bag.items():
                             if not isinstance(fields, dict):
                                 continue
                             nf = {}
                             for k, v in fields.items():
                                 nk = translate_key(k)
-                                nf[nk] = v
                                 if nk != k:
                                     changed = True
+                                    # 「其他」组里已中文名重复出现在别的分组 → 丢弃原始重复项
+                                    if gname == "其他" and any(
+                                            nk in ks for g, ks in all_keys_by_group.items() if g != gname):
+                                        continue
+                                if nk in nf:
+                                    nf[nk] = _prefer_value(nf[nk], v)
+                                    changed = True
+                                else:
+                                    nf[nk] = v
                             bag[gname] = nf
                     else:
                         nf = {}
                         for k, v in bag.items():
                             nk = translate_key(k)
-                            nf[nk] = v
+                            if nk in nf:
+                                nf[nk] = _prefer_value(nf[nk], v)
+                                changed = True
+                            else:
+                                nf[nk] = v
                             if nk != k:
                                 changed = True
                         ex[holder] = nf
