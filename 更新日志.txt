@@ -8,6 +8,43 @@
   3. 版本号规则：功能或行为变化 +0.1，缺陷修复 +0.0.1。
 
 
+v3.36.0　2026-12-25
+----------------------------------------------------------------
+类型：功能/修复（Revit API 全量参数 v2 + 防串模校验 + 单位/顺序修复）
+背景：Revit 已打开 修订版室外管线.rvt 且 MCP(8080) 在线，完整实测属性无损度。
+      与 Revit API 全参数(16238 元素)逐项对照 GLB(550 元素) 发现：
+      1) v3.24 全量通道只取 GetOrderedParameters + AsValueString，系统分类/系统名称/
+         系统缩写/连接类型 是 String 参数但 AsValueString 返回空 → 全部漏掉；
+      2) 引擎对部分管件给类型默认值（539872 公称直径 50mm/角度 50°；Revit 实例 175mm/27°）；
+      3) 类别/族 值为英文（Pipe Fittings/Pipe Types），族与类型缺族名；
+      4) 检查井族参数 井盖/井内壁 是英尺原值（1.968 → 应为 600.0 mm）；
+      5) fix_units 在 Revit API 之后执行，按 elements.csv 回写把 API 纠正的字段又覆盖回去；
+      6) 未校验 Revit 当前文档是否本次 RVT，开 A 转 B 会把 A 的属性注入（按 eid 撞号）。
+改动：
+  - bin/revit_api_props.py：CSHARP_FULL_EXPORT 重写 v2——遍历 el.Parameters 全部参数、
+    去重，取值 AsValueString→AsString→AsElementId 元素名；输出
+    {"__groups__":{字段:分组},"data":{eid:{...}}}，分组由 BuiltInParameterGroup 映射
+    （PG_CONSTRAINTS→约束/PG_MECHANICAL→机械/PG_MECHANICAL_AIRFLOW→机械-流量/
+    PG_GEOMETRY→尺寸标注/PG_IDENTITY_DATA→标识数据/PG_PHASING→阶段/PG_INSULATION→保温…）；
+    apply_full_props_to_glb 支持新格式：已存在字段就地更新（多组重复同步）、新增按
+    API 分组；_full_override 纠正：英文类别/族→中文、族与类型补族名、
+    使用注释比例 0/1→是否、公称直径/角度 偏差>2% 以 API 为准；同步 mep_* 顶层字段；
+    新增 current_document()；
+  - server.py：新增 _revit_doc_matches(src)（文件名或 SHA256 比对当前 Revit 文档，
+    防串模，失配只读缓存不现场导出）；全量缓存文件改名 v2（revit_api_full_v2.json /
+    full_v2_<sha>.json）；调整顺序 zh→fix_units→revit_api（转码/修补/缓存命中三条链路
+    都把 Revit API 放最后）；缓存命中补回 Revit API 重放；
+  - bin/inject_props.py：LENGTH_HINTS 增 井内壁/井盖（井盖内壁由「井盖」覆盖）；
+  - bin/rvtio_props.py / bin/system_classification.py / bin/native_props.py / bin/fix_units.py：
+    v3.35.0 的占位符覆盖、AnalyticalCell 系统分类第三通道、直径归机械在本轮实测生效。
+验证（修订版室外管线.rvt 97MB）：
+  - GLB 对照 Revit 全参数：缺失 6943/22953 字段值（129 个字段）→ 注入后 0 缺失
+    （IsCustom 已映射为 自定义）；全新转码(cache=0) 43.1s 缺失 0/27775；
+  - 539239 机械=系统分类 卫生设备/系统类型 设计污水管道/系统名称 W 15/系统缩写 W/
+    直径 500.0 mm/连接类型 常规/隔热层厚度 0 mm/损失方法…/类别 管道；
+  - 539872 公称直径 175 mm、角度 27.00°、族 弯头_热熔；检查井 井盖 600.0 mm/井内壁 900.0 mm；
+  - 缓存命中重放 0s；服务重启为新进程 v3.36.0。
+
 v3.35.0　2026-12-24
 ----------------------------------------------------------------
 类型：修复（机械属性丢字段：系统分类/系统类型/直径）

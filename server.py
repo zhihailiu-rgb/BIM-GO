@@ -81,9 +81,40 @@ try:
     from revit_api_props import (available as revit_api_available, export_props as revit_api_export,
                                  apply_to_glb as revit_api_apply,
                                  export_full_props as revit_api_full_export,
-                                 apply_full_props_to_glb as revit_api_full_apply)
+                                 apply_full_props_to_glb as revit_api_full_apply,
+                                 current_document as revit_api_current_doc)
 except Exception:  # noqa: BLE001
     revit_api_available = revit_api_export = revit_api_apply = revit_api_full_export = revit_api_full_apply = None
+    revit_api_current_doc = None
+
+
+def _revit_doc_matches(src):
+    """v3.36.0：Revit 当前打开的文档是否就是本次转码的 RVT，避免把别的模型属性注入。
+
+    上传文件在作业目录里被保存为 model.rvt，不能只比文件名：
+      1) 文件名相同 → True；
+      2) 否则比内容 SHA256（Revit 文档路径指向原始 RVT）→ 同内容也 True。
+    """
+    try:
+        if not (revit_api_current_doc and src and os.path.isfile(src)):
+            return False
+        info = revit_api_current_doc()
+        if not info:
+            return False
+        rp = info.get("path") or ""
+        if rp:
+            if os.path.basename(rp).lower() == os.path.basename(src).lower():
+                return True
+            if os.path.isfile(rp):
+                try:
+                    return file_sha256(rp) == file_sha256(src)
+                except Exception:  # noqa: BLE001
+                    return False
+            return False
+        t = info.get("title") or ""
+        return bool(t) and t.lower() == os.path.splitext(os.path.basename(src))[0].lower()
+    except Exception:  # noqa: BLE001
+        return False
 try:
     # v3.24.0：从 properties.jsonl 的 RbsSystemType.m_basicSystemType 离线还原系统分类
     from system_classification import extract as syscls_extract, apply_to_glb as syscls_apply
@@ -130,8 +161,11 @@ def apply_revit_api_classification(outdir, src=None, jobdir=None):
         if not props and gcache and os.path.isfile(gcache):
             with open(gcache, encoding="utf-8-sig") as fh:
                 props = json.load(fh)
-        # 3) MCP 现场导出
-        if not props and revit_api_available():
+        # 3) MCP 现场导出（v3.36.0：先校验 Revit 当前打开的文档就是本次的 RVT，防串模）
+        live_ok = revit_api_available() and _revit_doc_matches(src)
+        if not live_ok and revit_api_available() and src:
+            print("[Revit API] 当前 Revit 打开的文档与本次 RVT 不一致，跳过现场导出（仅用缓存）", file=sys.stderr)
+        if not props and live_ok:
             props = revit_api_export(jc)
             if props:
                 os.makedirs(gdir, exist_ok=True)
@@ -141,11 +175,11 @@ def apply_revit_api_classification(outdir, src=None, jobdir=None):
                     with open(gcache, "w", encoding="utf-8") as fh:
                         json.dump(props, fh, ensure_ascii=False)
         hits = revit_api_apply(outdir, props) if props else 0
-        # v3.24.0：MCP 在线时再补「属性面板全量可见参数」（损失方法/连接类型等）
-        if revit_api_full_export and revit_api_full_apply and revit_api_available():
+        # v3.24.0/v3.36.0：MCP 在线时再补「属性面板全量可见参数」（v2：含 AsString 回退 + 分组枚举）
+        if revit_api_full_export and revit_api_full_apply and live_ok:
             try:
-                fc = os.path.join(jobdir or os.path.dirname(outdir), "revit_api_full.json")
-                fg = os.path.join(gdir, "full_" + (file_sha256(src)[:32] + ".json" if src and os.path.isfile(src) else "current.json"))
+                fc = os.path.join(jobdir or os.path.dirname(outdir), "revit_api_full_v2.json")
+                fg = os.path.join(gdir, "full_v2_" + (file_sha256(src)[:32] + ".json" if src and os.path.isfile(src) else "current.json"))
                 full = None
                 for fp in (fc, fg):
                     if os.path.isfile(fp):
@@ -918,6 +952,12 @@ class Handler(BaseHTTPRequestHandler):
                         pass
                 # v3.29.0：缓存命中重算元素表公制单位（修复旧缓存面积/长度错值）
                 apply_fix_units(outdir)
+                # v3.36.0：缓存命中重放 Revit API 全量属性（放在 fix_units 之后，避免被 CSV 回写覆盖）
+                try:
+                    if revit_api_apply:
+                        apply_revit_api_classification(outdir, src, os.path.dirname(outdir))
+                except Exception:  # noqa: BLE001
+                    pass
                 with LOCK:
                     JOBS[job] = outdir
                     while len(JOBS) > 12:
@@ -1062,17 +1102,18 @@ class Handler(BaseHTTPRequestHandler):
         print(f"[计时] system_classification {round(time.time()-_pt,1)}s", file=sys.stderr)
         if _cls_hits:
             print(f"[系统分类] RVT 枚举注入 {_cls_hits} 个节点", file=sys.stderr)
-        # v3.19.0：Revit 原生 API 补「系统分类」（上述离线通道未覆盖时的补充）
-        _pt = time.time()
-        _api_hits = apply_revit_api_classification(outdir, src, os.path.dirname(outdir))
-        print(f"[计时] revit_api {round(time.time()-_pt,1)}s", file=sys.stderr)
-        if _api_hits:
-            print(f"[Revit API] 系统分类注入 {_api_hits} 个节点", file=sys.stderr)
-        # v3.20.0：英文字段名批量中文化（全局覆盖，含引擎/RvtIO/API 所有来源）
+        # v3.20.0：英文字段名批量中文化（全局覆盖，含引擎/RvtIO 来源）
         if zh_translate_glb:
             zh_translate_glb(outdir)
         # v3.29.0：按修正后的单位口径重算元素表属性 + 机械组系统分类置顶
         apply_fix_units(outdir)
+        # v3.19.0/v3.36.0：Revit 原生 API 补全量属性放最后——fix_units 会按 elements.csv
+        # 重写数值（会把 API 纠正过的管件公称直径/角度、中文类别覆盖回旧值），必须在其后
+        _pt = time.time()
+        _api_hits = apply_revit_api_classification(outdir, src, os.path.dirname(outdir))
+        print(f"[计时] revit_api {round(time.time()-_pt,1)}s", file=sys.stderr)
+        if _api_hits:
+            print(f"[Revit API] 属性注入 {_api_hits} 个节点", file=sys.stderr)
         apply_author_meta(outdir)                    # v3.7.6：写入作者署名到 GLB asset
         preset = q.get("optimize", "preserve")
         if preset not in OPT_PRESETS:
@@ -1190,16 +1231,17 @@ class Handler(BaseHTTPRequestHandler):
                         rvtio_apply(outdir, json.load(fh))
             except Exception as exc:  # noqa: BLE001
                 print(f"[警告] RvtIO 修补后属性恢复失败：{exc}", file=sys.stderr)
-        # v3.25.0：修补重写后恢复原生兜底 / 离线系统分类 / Revit API / 字段中文化
+        # v3.25.0：修补重写后恢复原生兜底 / 离线系统分类 / 字段中文化
         apply_native_props(outdir, os.path.dirname(outdir))
         apply_system_classification(outdir, os.path.dirname(outdir))
-        apply_revit_api_classification(outdir, _repair_src, os.path.dirname(outdir))
         if zh_translate_glb:
             try:
                 zh_translate_glb(outdir)
             except Exception:  # noqa: BLE001
                 pass
         apply_fix_units(outdir)                   # v3.29.0：修补后重算单位并置顶系统分类
+        # v3.36.0：Revit API 全量属性放 fix_units 之后（避免被 CSV 回写覆盖）
+        apply_revit_api_classification(outdir, _repair_src, os.path.dirname(outdir))
         apply_author_meta(outdir)                # v3.7.6：修补重写后恢复作者署名
         files = []
         for fn in sorted(os.listdir(outdir)):

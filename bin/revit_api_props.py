@@ -86,51 +86,81 @@ return "exported " + n + " elements to " + outPath;
 """
 
 
-# v3.24.0：Revit 进程内导出「属性面板全量可见参数」——终极兜底。
-# 只要 Revit 打开了对应 RVT 并启动 MCP，即可拿到与属性面板完全一致的值
-# （包括 RvtIO/DDC 都读不到的 损失方法、连接类型、管段描述、公式显示值等）。
+# v3.36.0：Revit 进程内导出「属性面板全量可见参数」——终极兜底。
+#   v2 改造（对照 Revit API 与 GLB 的差异实验）：
+#   1) 遍历 el.Parameters（全部参数）而非 GetOrderedParameters：旧逻辑漏了
+#      不会在 AsValueString 显示的计算/字符串参数（系统分类、系统名称、系统缩写、
+#      连接类型…）；
+#   2) 取值 AsValueString() → 空则 AsString()（系统分类/系统名称/系统缩写/连接类型
+#      都是 StorageType=String 但 AsValueString 返回 ""）；再空则 AsElementId→元素名；
+#   3) 同名字段去重；输出带 __groups__（ParameterGroup 枚举 → 中文分组）供分组归类。
 CSHARP_FULL_EXPORT = r"""
 var outPath = parameters.Length > 0 ? parameters[0].ToString() : @"C:\Temp\revit_full_props.json";
 Func<string, string> esc = s => (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"")
     .Replace("\r", "").Replace("\n", "\\n");
-var sb = new System.Text.StringBuilder();
-sb.Append("{");
+Func<BuiltInParameterGroup, string> gcn = g => {
+    string s = g.ToString();
+    if (s == "PG_CONSTRAINTS") return "约束";
+    if (s == "PG_MECHANICAL") return "机械";
+    if (s == "PG_MECHANICAL_AIRFLOW" || s == "PG_MECHANICAL_PIPE") return "机械-流量";
+    if (s == "PG_GEOMETRY") return "尺寸标注";
+    if (s == "PG_IDENTITY_DATA") return "标识数据";
+    if (s == "PG_PHASING") return "阶段";
+    if (s == "PG_INSULATION") return "保温";
+    if (s == "PG_TEXT") return "文字";
+    if (s == "PG_MATERIALS") return "材质和装饰";
+    if (s == "PG_GRAPHICS" || s == "PG_GENERAL") return "图形";
+    return "其他";
+};
+var groups = new Dictionary<string, string>();
+var body = new System.Text.StringBuilder();
 int n = 0;
 foreach (Element el in new FilteredElementCollector(document).WhereElementIsNotElementType().ToElements())
 {
-    var ps = el.GetOrderedParameters();
-    if (ps == null || ps.Count == 0) continue;
+    var ps = el.Parameters;
+    if (ps == null || ps.Size == 0) continue;
+    var seen = new HashSet<string>();
     var esb = new System.Text.StringBuilder();
-    int pn = 0;
     foreach (Parameter p in ps)
     {
         if (p == null || p.Definition == null) continue;
         string nm = p.Definition.Name;
-        string val = p.AsValueString();
-        if (string.IsNullOrEmpty(nm) || string.IsNullOrEmpty(val)) continue;
-        if (esb.Length > 0) esb.Append(",");
-        esb.Append("\"").Append(esc(nm)).Append("\":\"").Append(esc(val)).Append("\"");
-        pn++;
-    }
-    // 内置「损失方法」有时不在 GetOrderedParameters 中，按 BuiltInParameter 补取
-    try {
-        var lm = el.get_Parameter(BuiltInParameter.RBS_PIPE_TYPE_FITTING_LOSS_METHOD_PARAM);
-        if (lm != null) {
-            string lv = lm.AsValueString();
-            if (!string.IsNullOrEmpty(lv) && esb.ToString().IndexOf("\"损失方法\"") < 0) {
-                if (esb.Length > 0) esb.Append(",");
-                esb.Append("\"损失方法\":\"").Append(esc(lv)).Append("\"");
-            }
+        if (string.IsNullOrEmpty(nm) || seen.Contains(nm)) continue;
+        string v = "";
+        try { v = p.AsValueString(); } catch {}
+        if (string.IsNullOrEmpty(v)) { try { v = p.AsString(); } catch {} }
+        if (string.IsNullOrEmpty(v)) {
+            try {
+                var e2 = p.AsElementId();
+                if (e2 != null && e2.IntegerValue > 0) {
+                    var ee = document.GetElement(e2);
+                    if (ee != null) v = ee.Name ?? "";
+                }
+            } catch {}
         }
-    } catch {}
-    if (pn == 0 && esb.Length == 0) continue;
-    if (n > 0) sb.Append(",");
-    sb.Append("\"").Append(el.Id.IntegerValue).Append("\":{").Append(esb.ToString()).Append("}");
+        if (string.IsNullOrEmpty(v) || v == "<无>") continue;
+        seen.Add(nm);
+        string gg = "";
+        try { gg = gcn(p.Definition.ParameterGroup); } catch { gg = "其他"; }
+        groups[nm] = gg;
+        if (esb.Length > 0) esb.Append(",");
+        esb.Append("\"").Append(esc(nm)).Append("\":\"").Append(esc(v)).Append("\"");
+    }
+    if (esb.Length == 0) continue;
+    if (n > 0) body.Append(",");
+    body.Append("\"").Append(el.Id.IntegerValue).Append("\":{").Append(esb.ToString()).Append("}");
     n++;
 }
-sb.Append("}");
-System.IO.File.WriteAllText(outPath, sb.ToString(), new System.Text.UTF8Encoding(false));
-return "exported full params for " + n + " elements to " + outPath;
+var gsb = new System.Text.StringBuilder();
+int gi = 0;
+foreach (var kv in groups)
+{
+    if (gi++ > 0) gsb.Append(",");
+    gsb.Append("\"").Append(esc(kv.Key)).Append("\":\"").Append(esc(kv.Value)).Append("\"");
+}
+var full = "{\"__groups__\":{" + gsb.ToString() + "},\"data\":{" + body.ToString() + "}}";
+System.IO.File.WriteAllText(outPath, full, new System.Text.UTF8Encoding(false));
+return "exported v2 params for " + n + " elements to " + outPath + " bytes=" + full.Length;
 """
 
 
@@ -213,15 +243,106 @@ def export_full_props(out_path, timeout=TIMEOUT):
         return json.load(fh)
 
 
+def current_document(timeout=30):
+    """读 Revit 当前打开文档的标题与路径（用于校验是否与待转码 RVT 同一模型）。"""
+    try:
+        code = ('return document.Title + "\\n" + (document.PathName ?? "");')
+        resp = call("send_code_to_revit", {"code": code, "parameters": [], "transactionMode": "none"},
+                    timeout=timeout)
+        if resp.get("error"):
+            return None
+        raw = (resp.get("result") or {}).get("result")
+        if not raw:
+            return None
+        try:
+            raw = json.loads(raw)
+        except Exception:  # noqa: BLE001
+            pass
+        lines = str(raw).split("\n")
+        return {"title": lines[0].strip() if lines else "",
+                "path": lines[1].strip() if len(lines) > 1 else ""}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+_NUM_U_RE = None
+
+
+def _num_unit(v):
+    global _NUM_U_RE
+    import re
+    if _NUM_U_RE is None:
+        _NUM_U_RE = re.compile(r"^\s*(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*(.*?)\s*$")
+    m = _NUM_U_RE.match(str(v or ""))
+    if not m:
+        return None
+    return float(m.group(1)), (m.group(2) or "").strip()
+
+
+def _has_cjk(s):
+    return any("\u4e00" <= ch <= "\u9fff" for ch in str(s or ""))
+
+
+def _full_override(nk, old, new):
+    """v3.36.0：全量通道对已有值的纠正判定（实验对照 Revit API 得出）。
+
+    1) 英文类别/族 → 中文（引擎出 Pipe Fittings / Pipe Types，Revit 面板为 管件/管道类型）；
+    2) 使用注释比例 0/1 → 是/否；
+    3) 管件「公称直径/角度」实例值缺失时引擎写的是类型默认值（如 50mm/50° 而 Revit
+       实例为 175mm/27°）→ 数值偏差 >2% 时以 Revit API 为准。
+    """
+    olds = str(old or "").strip()
+    news = str(new or "").strip()
+    if not news or olds == news:
+        return False
+    if olds in ("", "$"):
+        return True
+    # 类别/族/族与类型：Revit API 是最新族名与中文类别（引擎值可能是英文或类型名）
+    if nk in ("类别", "族") and _has_cjk(news) and news != olds:
+        return True
+    if nk == "族与类型" and ":" in news and news != olds:
+        return True
+    if nk == "使用注释比例" and olds in ("0", "1") and news in ("是", "否"):
+        return True
+    if nk in ("公称直径", "角度"):
+        a, b = _num_unit(olds), _num_unit(news)
+        if a and b:
+            na, ua = a
+            nb, ub = b
+            if (ua == ub or not ua or not ub) and abs(na - nb) > max(abs(nb) * 0.02, 0.5):
+                return True
+    return False
+
+
+def _find_group(g, nk):
+    for gn, fs in g.items():
+        if isinstance(fs, dict) and nk in fs:
+            return gn
+    return None
+
+
 def apply_full_props_to_glb(outdir, props):
-    """把 Revit API 全量可见参数补进 GLB（只补缺失，按 Revit 原生分组归类）。"""
+    """v3.36.0：把 Revit API 全量可见参数补进 GLB。
+
+    - 缺的补齐（含 系统分类/系统名称/系统缩写/连接类型/隔热层厚度/损失方法…）；
+    - 占位符 '$'/空 与已知错值用 _full_override 纠正；
+    - 新格式 props = {"__groups__": {字段: 分组}, "data": {eid: {...}}}，按 Revit
+      ParameterGroup 归类；也兼容旧的扁平 {eid: {...}} 格式。
+    """
     import struct
     try:
         from rvtio_props import CN_GROUP, _should_correct, zh_field
     except Exception:  # noqa: BLE001
         CN_GROUP, _should_correct, zh_field = {}, lambda *a: False, lambda x: x
+    if not props:
+        return 0
+    if isinstance(props, dict) and ("__groups__" in props or "data" in props):
+        groups = props.get("__groups__") or {}
+        data = props.get("data") or {}
+    else:
+        groups, data = {}, props
     files = sorted(f for f in os.listdir(outdir) if f.lower().endswith(".glb"))
-    if not files or not props:
+    if not files:
         return 0
     path = os.path.join(outdir, files[0])
     with open(path, "rb") as fh:
@@ -242,7 +363,7 @@ def apply_full_props_to_glb(outdir, props):
         for node in doc.get("nodes", []):
             ex = node.get("extras") or {}
             eid = str(ex.get("element_id") or "")
-            fields = props.get(eid)
+            fields = data.get(eid)
             if not fields:
                 continue
             g = ex.get("revit_properties_grouped") or {}
@@ -250,13 +371,27 @@ def apply_full_props_to_glb(outdir, props):
             changed = False
             for k, v in fields.items():
                 nk = zh_field(k)
-                gname = CN_GROUP.get(nk, "机械")
-                dst = g.setdefault(gname, {})
-                if nk not in dst or _should_correct(nk, dst[nk], v):
-                    dst[nk] = v
-                    changed = True
-                if nk not in zh or _should_correct(nk, zh[nk], v):
+                # v3.36.0：若字段已存在于某分组，就地更新（多组重复出现则同步全部）；
+                # 否则按 API ParameterGroup（或 CN_GROUP）归入对应中文分组。
+                dsts = [fs for fs in g.values() if isinstance(fs, dict) and nk in fs]
+                if not dsts:
+                    gname = CN_GROUP.get(nk) or groups.get(k) or "其他"
+                    dsts = [g.setdefault(gname, {})]
+                for dst in dsts:
+                    if nk not in dst or _should_correct(nk, dst[nk], v) or _full_override(nk, dst[nk], v):
+                        dst[nk] = v
+                        changed = True
+                if nk not in zh or _should_correct(nk, zh[nk], v) or _full_override(nk, zh[nk], v):
                     zh[nk] = v
+                    changed = True
+                if nk == "系统类型" and ex.get("mep_system_type") in (None, "", "$") and v:
+                    ex["mep_system_type"] = v
+                    changed = True
+                if nk == "系统分类" and ex.get("mep_system_classification") in (None, "", "$") and v:
+                    ex["mep_system_classification"] = v
+                    changed = True
+                if nk == "系统名称" and ex.get("mep_system") in (None, "") and v:
+                    ex["mep_system"] = v
                     changed = True
             if changed:
                 ex["revit_properties_grouped"] = g
