@@ -64,6 +64,7 @@
   // 新功能状态
   var bounds = null, modelMaxDim = 1;                 // 模型世界包围盒与最大尺寸
   var _sceneRadius = 0;                              // v3.38.0：模型包围球半径（世界坐标，居中原点）
+  var _sceneBox = null;                              // v3.38.1：居中后的模型 AABB（供动态 near 精确求相机到模型的距离）
   var treeNodes = {};                                // treeId -> Object3D
   var groupRows = {};                                // 维度视图合成目录 groupKey -> Mesh[]（父级目录导出用）
   var clipPlanes = [], clipMode = 'off', clipHelper = null;
@@ -663,6 +664,74 @@
     invalidateShadows();
   }
 
+  // ======== v3.38.1：共面/贴面闪烁（z-fighting）深度优先层 ========
+  // 背景：Revit 导出中异材质构件会严格共面（如墙体 7708687 内表面与框架柱/混凝土梁
+  // 的 +X 面平面坐标完全相等，米黄饰面/门窗也可能贴在同一平面）。共面时两面深度值
+  // 数学上完全相同，float 插值舍入 + 相机变化时透明队列前到后排序漂移都会让同一像素
+  // 交替胜出 → 闪烁。提高深度精度（v3.38.0 动态 near/far）无法消除「严格相等」。
+  // 方案：按 Revit 类别给每个 Mesh 一个固定的微小深度前移量（polygonOffset，单位=
+  // 深度缓冲最小刻度 ULP，factor=0 不做斜率偏移）。层间相差 12 ULP、同级按节点序号
+  // 错开 0~11 ULP：共面时优先级高者恒胜，与相机位置/绘制顺序无关；最大偏移约
+  // 107 ULP（300m 视距 ~4.6mm、50m ~0.04mm），远小于建筑构件间距，不改变正常遮挡。
+  // v3.38.1：层级收紧为 0~5（层距 32 ULP；实测共面异材质翻转需 ≥24 ULP 才能稳定压住
+  // float 深度插值舍入），同级按节点序号错开 0~7 ULP；最大 167 ULP。
+  // 优先级：门窗/饰面/设备等贴附构件 > 机电管线 > 楼板/屋面/吊顶/基础 >
+  //         结构柱/梁/桁架 > 墙 > 其他默认。
+  var DEPTH_RANK_RULES = [
+    // 5：贴附/表皮/室内外成品构件（共面时应盖住宿主墙、楼板、结构）
+    [5, /^(windows?|doors?|curtain|generic models?|wall sweeps?|railings?|stairs?|ramps?|casework|furniture|lighting|electrical|plumbing|mechanical|communication|data devices?|fire alarm|security devices?|specialty|entourage|site|parking|signage|skylights?|top rails?|handrails?)/i],
+    // 4：机电管线（穿墙/穿板/安装面应可见）
+    [4, /(duct|pipe|fittings?|cable tray|cabletray|conduit|wire|sprinkler|insulation|piping|hvac|diffuser|terminals?)/i],
+    // 3：楼板/屋面/吊顶/基础（水平面层优先于其下结构）
+    [3, /^(floors?|roofs?|ceilings?|structural foundations?|slabs?|floor slab)/i],
+    // 2：结构柱/梁/桁架/钢筋/连接（与砌体墙共面时混凝土/钢结构露出）
+    [2, /^(structural columns?|columns?|structural framing|beams?|girders?|trusses?|rebar|stiffeners?|structural (area|path|fabric)|beam systems?|structural connection)/i],
+    // 1：墙（建筑墙/砌体墙，作为宿主垫底）
+    [1, /^(walls?|wall|partitions?)/i]
+  ];
+  var DEPTH_RANK_STEP = 32;
+  var DEPTH_TIE_SLOTS = 8;
+  function depthRankOf(o) {
+    var rp = realProps(o);
+    var cat = String(rp['类别'] || rp['Category'] || (o.userData && o.userData.Category) || '');
+    if (!cat) cat = detectFamilyCategory(o);
+    for (var i = 0; i < DEPTH_RANK_RULES.length; i++) {
+      if (DEPTH_RANK_RULES[i][1].test(cat)) return DEPTH_RANK_RULES[i][0];
+    }
+    return 0;
+  }
+  function applyCoplanarDepthPriority(root) {
+    if (!root || /[?&]nobias=1/.test(location.search)) return;
+    var cache = {};
+    var seq = 0;
+    root.traverse(function (o) {
+      if (!o.isMesh || !o.material) return;
+      var idx = seq++;
+      // 同一 Mesh 的材质数组共用同一偏移（与其它 Mesh 按 原材质+偏移 复用克隆）
+      var units = -(depthRankOf(o) * DEPTH_RANK_STEP + (idx % DEPTH_TIE_SLOTS));
+      o.userData = o.userData || {};
+      o.userData.depthBiasUnits = units;
+      var mapMat = function (m) {
+        if (!m) return m;
+        var key = m.uuid + '|' + units;
+        var c = cache[key];
+        if (!c) {
+          c = m.clone();
+          c.polygonOffset = true;
+          c.polygonOffsetFactor = 0;
+          c.polygonOffsetUnits = units;
+          // 记录来源，便于诊断与清理
+          c.userData = c.userData || {};
+          c.userData.depthBiasUnits = units;
+          cache[key] = c;
+        }
+        return c;
+      };
+      if (Array.isArray(o.material)) o.material = o.material.map(mapMat);
+      else o.material = mapMat(o.material);
+    });
+  }
+
   function onModelLoaded(gltf, fname, byteLength) {
     loadOverlayHide();   // v3.6.2：模型就绪，撤掉虚化遮罩
     // v3.30.5：仅无 BIM_GO 作者标记的早期 GLB 才启用前端历史单位换算
@@ -688,6 +757,7 @@
         }
       }
     });
+    applyCoplanarDepthPriority(currentModel);   // v3.38.1：共面深度优先层（先于材质颜色采集，使克隆材质同步进入 colorOrig）
     collectEmissiveFix(currentModel);
     applyEmissiveFix(emissiveFixOn);
     collectColorOrig(currentModel);
@@ -756,6 +826,8 @@
     _sceneRadius = (size.length() / 2) * 1.25 || modelMaxDim;
 
     currentModel.position.sub(center);
+    // v3.38.1：模型居中后的包围盒（同步DepthRange 用真实 AABB 求相机到模型的距离）
+    _sceneBox = box.clone().translate(center.clone().negate());
     controls.target.set(0, 0, 0);
 
     var fov = camera.fov * Math.PI / 180;
@@ -3146,7 +3218,11 @@
     var R = _sceneRadius || span * 0.9;
     var camDistCenter = camera.position.length();     // frameModel 已把模型中心移到原点
     var dist = camera.position.distanceTo(controls.target);
-    var outside = camDistCenter - R;
+    // v3.38.1：用真实模型 AABB 距离而非「放大 1.25 倍的包围球」判定球外：
+    // 相机距模型尚远却被判为球内时会落到 span×0.5% 小 near（启元 0.786m），
+    // 共面深度偏移在该处被放大到 16cm；AABB 距离 50m→near 25m，偏移仅毫米级。
+    var outside = _sceneBox ? _sceneBox.distanceToPoint(camera.position)
+                            : (camDistCenter - R);
     var near = outside > 0.05
       ? Math.max(0.02, outside * 0.5)
       : Math.max(0.02, Math.min(dist * 0.01, span * 0.005));
@@ -3407,6 +3483,28 @@
       if (e.key === 'Escape' && modal && modal.style.display !== 'none') modal.style.display = 'none';
     });
   });
+
+  // v3.38.1：?debug=1 时暴露只读诊断句柄（用于自动化验证深度偏移/帧稳定性，正常预览不注册）
+  if (/[?&]debug=1/.test(location.search)) {
+    window.__BIM_GO_DEBUG__ = {
+      get camera() { return camera; },
+      get scene() { return scene; },
+      get renderer() { return renderer; },
+      get controls() { return controls; },
+      get model() { return currentModel; },
+      get bounds() { return bounds; },
+      THREE: THREE,
+      renderOnce: function () { syncDepthRange(); renderer.render(scene, camera); },
+      findMeshes: function (id) {
+        var out = [];
+        if (!currentModel) return out;
+        currentModel.traverse(function (o) {
+          if (o.isMesh && String((o.userData && o.userData.element_id) || '') === String(id)) out.push(o);
+        });
+        return out;
+      }
+    };
+  }
 
   // BIM_GO 双页签：与外层工作台的消息桥接
   window.addEventListener('message', function (e) {
