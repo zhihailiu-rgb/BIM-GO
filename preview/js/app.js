@@ -63,6 +63,7 @@
 
   // 新功能状态
   var bounds = null, modelMaxDim = 1;                 // 模型世界包围盒与最大尺寸
+  var _sceneRadius = 0;                              // v3.38.0：模型包围球半径（世界坐标，居中原点）
   var treeNodes = {};                                // treeId -> Object3D
   var groupRows = {};                                // 维度视图合成目录 groupKey -> Mesh[]（父级目录导出用）
   var clipPlanes = [], clipMode = 'off', clipHelper = null;
@@ -140,7 +141,12 @@
   function init() {
     installFileReaderFallback();
     var canvas = $('canvas3d');
-    renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+    // v3.38.0：默认关闭对数深度缓冲（实测大模型 23→19 FPS，约 -17%，预览不能因修闪烁变卡）；
+    // 闪烁主战场改在转换后处理（bin/zfight_fix.py 几何微偏移）+ 每帧动态 near/far（零 GPU 开销）。
+    // 需要极限精度可手动加 ?logdepth=1 启用。
+    renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true,
+      preserveDrawingBuffer: true,
+      logarithmicDepthBuffer: /[?&]logdepth=1/.test(location.search) });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -747,6 +753,7 @@
     var size = box.getSize(new THREE.Vector3());
     var center = box.getCenter(new THREE.Vector3());
     modelMaxDim = Math.max(size.x, size.y, size.z) || 1;
+    _sceneRadius = (size.length() / 2) * 1.25 || modelMaxDim;
 
     currentModel.position.sub(center);
     controls.target.set(0, 0, 0);
@@ -2825,6 +2832,7 @@
   }
 
   function screenshot() {
+    syncDepthRange();
     renderer.render(scene, camera);
     var src = renderer.domElement;
     var tmp = document.createElement('canvas');
@@ -3128,12 +3136,36 @@
     renderer.setSize(w, h, true); camera.aspect = w / h; camera.updateProjectionMatrix();
   }
 
+  // v3.38.0：动态收紧近/远裁剪面——相机在模型包围球外时 near 推到「到球面距离的一半」，
+  // far 只包住包围球；球内则按观察距离收紧。深度分辨率提升 1~2 个数量级，
+  // 抑制贴面/共面 z-fighting；只改投影矩阵参数，零 GPU 额外开销（不启用对数深度）。
+  var _lastNear = 0, _lastFar = 0;
+  function syncDepthRange() {
+    if (!camera || !currentModel) return;
+    var span = modelMaxDim || 1;
+    var R = _sceneRadius || span * 0.9;
+    var camDistCenter = camera.position.length();     // frameModel 已把模型中心移到原点
+    var dist = camera.position.distanceTo(controls.target);
+    var outside = camDistCenter - R;
+    var near = outside > 0.05
+      ? Math.max(0.02, outside * 0.5)
+      : Math.max(0.02, Math.min(dist * 0.01, span * 0.005));
+    // 目标点永远不被裁掉
+    near = Math.min(near, Math.max(0.02, dist * 0.5));
+    var far = Math.max(camDistCenter + Math.max(R, span * 1.5), dist + span * 2) * 1.05;
+    if (Math.abs(near - _lastNear) > near * 0.02 || Math.abs(far - _lastFar) > far * 0.02) {
+      camera.near = near; camera.far = far; camera.updateProjectionMatrix();
+      _lastNear = near; _lastFar = far;
+    }
+  }
+
   function animate() {
     requestAnimationFrame(animate);
     var delta = clock.getDelta();
     if (mixer && isPlaying) mixer.update(delta);
     controls.update();
     updateLabels();
+    syncDepthRange();
     renderer.render(scene, camera);
     // 仪表台帧率采样（每 20 帧刷新折线图）
     fpsTick++;
