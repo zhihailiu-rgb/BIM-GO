@@ -58,7 +58,7 @@
   var skeletonHelper = null, bboxHelper = null, shadowPlane = null, selectionHelper = null, groundGlow = null;
   var envTex = null;
   var perfMode = false;  // v3.26.0：大模型性能模式（关阴影 + 1× 像素比）
-  var ambient, hemi, dirLight, gridHelper, axesHelper;
+  var ambient, hemi, dirLight, fillLight, gridHelper, axesHelper;
   var gltfLoader, dracoLoader;
 
   // 新功能状态
@@ -171,6 +171,11 @@
     dirLight = new THREE.DirectionalLight(0xffffff, 5);
     dirLight.position.set(5, 10, 7); dirLight.castShadow = true;
     dirLight.shadow.mapSize.set(2048, 2048); scene.add(dirLight); scene.add(dirLight.target);
+    // v3.38.2：背光补光（不投影）——原来仅一盏 +X/+Y/+Z 主光、ambient/hemi 强度为 0，
+    // 且 exposure=0.1 把 IBL 环境光压到近乎无效，朝 -Z/-X 的墙面（如 7673940）整面发黑。
+    fillLight = new THREE.DirectionalLight(0xe6ecff, 1.8);
+    fillLight.position.set(-5, 5, -8); fillLight.castShadow = false;
+    scene.add(fillLight); scene.add(fillLight.target);
 
     buildEnvironment();
 
@@ -846,6 +851,11 @@
     dirLight.shadow.camera.bias = -0.0006; dirLight.shadow.camera.updateProjectionMatrix();
     dirLight.position.set(d, d * 1.6, d * 0.8);
     dirLight.target.position.set(0, 0, 0); dirLight.target.updateMatrixWorld();
+    // v3.38.2：补光固定放在主光的背侧（-X/-Z 上方），照亮背光面；不投影、不随性能模式变化
+    if (fillLight) {
+      fillLight.position.set(-d * 0.6, d * 0.55, -d * 0.9);
+      fillLight.target.position.set(0, 0, 0); fillLight.target.updateMatrixWorld();
+    }
     gridHelper.scale.setScalar(Math.max(1, modelMaxDim / 10));
     if (groundGlow) {
       groundGlow.position.y = -modelMaxDim / 2 - 0.004;
