@@ -69,6 +69,7 @@
   var groupRows = {};                                // 维度视图合成目录 groupKey -> Mesh[]（父级目录导出用）
   var clipPlanes = [], clipMode = 'off', clipHelper = null;
   var selectedObject = null, selectedRow = null, isolateActive = false;
+  var _lastPick = null;   // v3.39.1：同位置连续点击循环选择（记录 x/y/时间/序号）
   var measureMode = false, measurePoints = [], measurements = [];
   var explodeTargets = [], explodeSpread = 1, ghostStore = null;
   var currentClips = [], lastLoadedBytes = 0;          // 导出所需：动画片段与原始字节数
@@ -2040,14 +2041,76 @@
     return true;
   }
 
-  function getIntersect(e) {
+  // ======== v3.39.1：拾取候选（与渲染可见性一致 + 同位置点击穿透/循环）========
+  // 旧逻辑直接取 Raycaster 第一个命中，存在三类「点不中/点错」：
+  //   1) 透明玻璃（玻璃/玻璃幕墙 opacity 0.1~0.3）挡在可见实体前，首命中玻璃；
+  //   2) 严格共面异材质（如墙 7708687 与柱 7639465）射线距离完全相等，命中顺序按
+  //      节点遍历顺序，可能选中被深度优先层压在后面的墙，而不是屏幕上看到的柱；
+  //   3) 剖切面裁掉的前方构件仍参与拾取；X 光/透视模式外壳挡住内部构件。
+  // 现改为返回按「渲染有效深度 = 距离 + polygonOffset 偏移」排序的候选：
+  //   - 透明构件（含透视模式被幽灵化的材质）不作遮挡，可穿过；
+  //   - 首个不透明命中之后截断（正常模式下看不到内部被墙包住的构件，不参与循环）；
+  //   - 同一 element_id 的拆分子节点合并为一个候选（避免同构件多节点占多个序号）；
+  //   - 同一位置 1.8s 内再次点击，在候选列表中循环切换，任何被遮挡/重叠构件都可选中。
+  function meshIsSeeThrough(o) {
+    if (!o || !o.material) return false;
+    var ms = Array.isArray(o.material) ? o.material : [o.material];
+    for (var i = 0; i < ms.length; i++) {
+      var m = ms[i]; if (!m) continue;
+      if (m.userData && m.userData._ghosted) return true;          // X 光透视幽灵壳
+      if (m.transparent && m.opacity < 0.98) return true;          // 玻璃/半透明材质
+    }
+    return false;
+  }
+  function hitClippedByPlanes(hit) {
+    if (!clipPlanes || !clipPlanes.length) return false;
+    for (var i = 0; i < clipPlanes.length; i++) {
+      if (clipPlanes[i].distanceToPoint(hit.point) < -1e-5) return true;
+    }
+    return false;
+  }
+  function pickScore(hit) {
+    var d = hit.distance;
+    var units = (hit.object && hit.object.userData && hit.object.userData.depthBiasUnits) || 0;
+    if (!units) return d;
+    // polygonOffset units 换算成世界距离：1 ULP(window depth) ≈ d²/(near × 2^24)
+    var near = Math.max(camera.near || 0.01, 1e-4);
+    return d + units * (d * d) / (near * 16777216);
+  }
+  function getPickCandidates(e) {
+    if (!currentModel) return [];
     var rect = e.currentTarget.getBoundingClientRect();
     mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(mouse, camera);
     var hits = raycaster.intersectObject(currentModel, true);
-    for (var i = 0; i < hits.length; i++) { if (isVisibleChain(hits[i].object)) return hits[i]; }
-    return null;
+    var arr = [];
+    for (var i = 0; i < hits.length; i++) {
+      var h = hits[i];
+      if (!isVisibleChain(h.object)) continue;
+      if (hitClippedByPlanes(h)) continue;
+      arr.push({ hit: h, score: pickScore(h), see: meshIsSeeThrough(h.object),
+                 eid: String((h.object.userData && h.object.userData.element_id) || h.object.uuid) });
+    }
+    arr.sort(function (a, b) { return a.score - b.score; });
+    var out = [], seen = {};
+    for (var j = 0; j < arr.length; j++) {
+      var it = arr[j];
+      if (seen[it.eid]) {
+        // 同一构件的其他子节点：仍可能是不透明遮挡物，已记录过则可跳过；
+        // 若是透明层继续往后找；若当前这道是首个不透明层，循环已在下方终止。
+        if (!it.see && out.length) break;
+        continue;
+      }
+      seen[it.eid] = 1;
+      out.push(it.hit);
+      if (!it.see) break;   // 首个不透明命中为可见表面，之后的被遮挡不再参与
+    }
+    return out;
+  }
+  function getIntersect(e) {
+    var cands = getPickCandidates(e);
+    return cands.length ? cands[0] : null;
   }
 
   function selectObject(obj) {
@@ -2660,7 +2723,7 @@
       currentModel.traverse(function (o) {
         if (o.isMesh) {
           var ms = Array.isArray(o.material) ? o.material : [o.material];
-          ms.forEach(function (m) { if (m) { m.transparent = true; m.opacity = opacity; m.depthWrite = false; m.needsUpdate = true; } });
+          ms.forEach(function (m) { if (m) { m.transparent = true; m.opacity = opacity; m.depthWrite = false; if (m.userData) m.userData._ghosted = true; m.needsUpdate = true; } });
         }
       });
     } else if (ghostStore) {
@@ -2670,7 +2733,9 @@
           ms.forEach(function (m) {
             if (m && ghostStore[m.uuid]) {
               var s = ghostStore[m.uuid];
-              m.transparent = s.transparent; m.opacity = s.opacity; m.depthWrite = s.depthWrite; m.needsUpdate = true;
+              m.transparent = s.transparent; m.opacity = s.opacity; m.depthWrite = s.depthWrite;
+              if (m.userData) m.userData._ghosted = false;
+              m.needsUpdate = true;
             }
           });
         }
@@ -2933,8 +2998,9 @@
 
   function handleClick(e) {
     if (!currentModel) return;
-    var hit = getIntersect(e);
-    if (!hit) {
+    var cands = getPickCandidates(e);
+    if (!cands.length) {
+      _lastPick = null;
       if (!measureMode) {
         selectedObject = null;
         if (selectionHelper) { scene.remove(selectionHelper); selectionHelper.geometry.dispose(); selectionHelper = null; }
@@ -2943,13 +3009,21 @@
       }
       return;
     }
-    if (measureMode) { addMeasurePoint(hit.point); }
-    else {
-      var obj = hit.object;
-      selectObject(obj);
-      revealInFamilyTree(obj);   // v3.39.0：项目浏览器跳到对应构件
-      setStatus('已选中：' + (obj.name || obj.type));
+    if (measureMode) { _lastPick = null; addMeasurePoint(cands[0].point); return; }
+    // 同位置连续点击（1.8s 内、位移 ≤4px）在候选列表中循环：穿透透明层 / 切换重叠构件
+    var now = (window.performance && performance.now) ? performance.now() : Date.now();
+    var idx = 0;
+    if (_lastPick && Math.abs(e.clientX - _lastPick.x) <= 4 && Math.abs(e.clientY - _lastPick.y) <= 4 &&
+        (now - _lastPick.t) <= 1800) {
+      idx = (_lastPick.idx + 1) % cands.length;
     }
+    _lastPick = { x: e.clientX, y: e.clientY, t: now, idx: idx };
+    var obj = cands[idx].object;
+    selectObject(obj);
+    revealInFamilyTree(obj);   // v3.39.0：项目浏览器跳到对应构件
+    var msg = '已选中：' + (obj.name || obj.type);
+    if (cands.length > 1) msg += '（' + (idx + 1) + '/' + cands.length + '，同位置再次点击切换重叠构件）';
+    setStatus(msg);
   }
 
   // 递归读取拖拽的文件夹条目（webkitGetAsEntry），收集其中的文件
