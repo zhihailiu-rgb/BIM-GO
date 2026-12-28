@@ -8,7 +8,7 @@
 - **系统分类与精确着色**：离线从 RVT 原生 `RbsSystemType.m_basicSystemType` 还原「系统分类」，按《青岛数网BIM建模标准》63 类 RGB 烘焙 `baseColorFactor`；IFC4 系统归属与黄蓝机电色同步保留。
 - **三条离线属性通道**：RvtIO `ParameterDefinitions` 全量解析 + 原生对象记录几何/水力兜底 + 系统分类枚举；无需打开 Revit 即可拿全字段。
 - **转码与预览**：多模型队列并行、逐行 FBX 补面、阶段进度、SHA256 缓存复用、四档减面（preserve / balanced / aggressive / ultra）；预览器自动性能模式，大模型稳定 60 FPS，一体化胶囊坞集成几何统计与实时遥测。
-- **作者署名与轻量交付**：GLB `asset.extras` 带作者与邮箱；零 CDN、零构建，离线 Three.js r128。
+- **轻量交付**：零 CDN、零构建，离线 Three.js r128。
 
 ## 快速开始
 
