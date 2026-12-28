@@ -785,6 +785,7 @@
     scene.add(currentModel);
     $('emptyHint').style.display = 'none';
     frameModel();
+    fixQuantizedPositions(currentModel);
     // v3.26.0：超过 60 万三角的模型自动启用性能模式，保证大模型流畅交互
     var _triCount = 0;
     currentModel.traverse(function (o) {
@@ -1008,6 +1009,49 @@
   //   hierarchyContainer()：从 currentModel 沿「唯一子 Group」下钻到实际组件容器；
   //   hierarchyRoots()：容器下的直属子节点（每个即一个可独立选中的组件）；
   //   pickComponentOf(mesh)：把命中的零件 Mesh 归并回其所属组件根（有 element_id 的 BIM 模型直接返回自身）。
+  // v3.39.5：修复 KHR_mesh_quantization 量化顶点导致的拾取失灵。
+  // 量化模型 POSITION 为 normalized 的 Int16/Uint16/Int8/Uint8：GPU 渲染自动归一化（显示正常），
+  // 但 Three r128 的 BufferAttribute.getX/Y/Z 直接返回原始整数（如 31787），使 Raycaster 求交的
+  // 三角形飘到成千上万单位之外，薄小构件（键盘/鼠标等）点不中，反而被假三角形遮挡或误选。
+  // 这里在 frameModel 之后把 position 反归一化为非 normalized 的 Float32（与 GPU 实际渲染坐标完全一致）。
+  function _denormQ(v, arr) {
+    if (arr instanceof Int8Array) return Math.max(v / 127, -1);
+    if (arr instanceof Int16Array) return Math.max(v / 32767, -1);
+    if (arr instanceof Uint8Array) return v / 255;
+    if (arr instanceof Uint16Array) return v / 65535;
+    return v;
+  }
+  function fixQuantizedPositions(root) {
+    if (!root || !root.traverse) return 0;
+    var fixed = 0;
+    root.traverse(function (o) {
+      if (!o.isMesh || !o.geometry) return;
+      var g = o.geometry;
+      var pos = g.attributes && g.attributes.position;
+      if (!pos || !pos.normalized || !pos.array || typeof pos.array[0] !== 'number') return;
+      var it = pos.itemSize, cnt = pos.count;
+      var f = new Float32Array(cnt * it);
+      if (pos.isInterleavedBufferAttribute) {
+        var ib = pos.data || {};
+        var st = ib.stride || pos.stride || it;
+        var baseArr = ib.array || pos.array;
+        for (var i = 0; i < cnt; i++) {
+          for (var k = 0; k < it; k++) {
+            f[i * it + k] = _denormQ(baseArr[pos.offset + i * st + k], baseArr);
+          }
+        }
+      } else {
+        for (var j = 0; j < f.length; j++) f[j] = _denormQ(pos.array[j], pos.array);
+      }
+      g.setAttribute('position', new THREE.BufferAttribute(f, it, false));
+      g.boundingBox = null;
+      g.boundingSphere = null;
+      g.computeBoundingBox();
+      g.computeBoundingSphere();
+      fixed++;
+    });
+    return fixed;
+  }
   function modelHasBimProps() {
     var has = false;
     if (currentModel) currentModel.traverse(function (o) {
@@ -3801,7 +3845,7 @@
       '<b style="color:#9fe6ff;">通用数据源</b><br>' + TREE_LOGIC.common.source + '<br>' +
       '<span style="color:#8aa;">' + TREE_LOGIC.common.note + '</span>' +
       '<div style="margin-top:6px; color:#9fe6ff;"><b>顶层「全部」目录：</b>' + TREE_LOGIC.common.root + '</div></div>');
-    var tabOrder = ['family', 'default', 'discipline', 'system', 'floor'];
+    var tabOrder = ['default', 'family', 'discipline', 'system', 'floor'];
     tabOrder.forEach(function (key) {
       var t = TREE_LOGIC.tabs[key];
       h.push('<div style="border:1px solid rgba(79,209,255,.2); border-radius:10px; padding:12px 14px; margin-bottom:12px;">');

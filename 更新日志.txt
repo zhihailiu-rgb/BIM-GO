@@ -8,6 +8,35 @@
   3. 版本号规则：功能或行为变化 +0.1，缺陷修复 +0.0.1。
 
 
+v3.39.5　2026-12-28
+----------------------------------------------------------------
+类型：缺陷修复 + 页签顺序调整
+背景：
+  1. 用户反馈 model.glb（通用 GLB）中桌面上的键盘点不中；
+  2. 用户要求「默认分类」放在第一个页签。
+根因：
+  model.glb 使用 KHR_mesh_quantization 量化顶点（POSITION 为 normalized Int16Array，
+  且以 InterleavedBufferAttribute 与 normal 交错存放在 stride=8 的同一 buffer 中）。
+  GPU 渲染自动归一化，画面尺寸正常；但 Three.js r128 的 BufferAttribute.getX/Y/Z
+  直接返回原始整数（如 31787）而不反归一化，Raycaster 据此求交的三角形飘到几十~上万
+  单位之外——薄小构件（键盘/鼠标）的真实三角形无法命中，反被错位的假三角形挡住。
+改动：
+  - preview/js/app.js：新增 fixQuantizedPositions()，在 onModelLoaded 的 frameModel()
+    之后遍历模型，把 normalized 整数 position（含 InterleavedBufferAttribute，正确读取
+    pos.data.stride / pos.data.array / pos.offset）反归一化为非 normalized 的 Float32Array
+    并重建 boundingBox/boundingSphere（与 GPU 实际渲染坐标完全一致；Revit 模型为普通
+    Float32 非 normalized 属性，自动跳过不受影响）。
+  - preview/index.html：#dimMode 中「默认分类」按钮移到第 1 位，页签顺序变为
+    默认分类 / 项目浏览器 / 专业 / 系统 / 楼层；TREE_LOGIC tabOrder 同步调整。
+  - 页签默认激活策略保持 v3.39.4：Revit 模型默认「项目浏览器」，通用 GLB 默认「默认分类」。
+验证（Chrome 无头 CDP 实测）：
+  - model.glb 默认激活「默认分类」且位于第 1 位；模拟 pointerdown/pointerup 点击
+    006/007-keyboard-full-size、008-mouse-office、003-monitor-24-inch 均一次选中，
+    状态栏显示对应组件名且左侧树行同步高亮；
+  - Revit 缓存模型（启元）：默认激活「项目浏览器」，共面柱 7639465 拾取正常。
+涉及文件：preview/js/app.js、preview/index.html、README.txt、README.md、更新日志.txt
+
+
 v3.39.4　2026-12-28
 ----------------------------------------------------------------
 类型：修复/结构分离（新增「默认分类」独立页签；项目浏览器恢复纯 Revit 逻辑）
