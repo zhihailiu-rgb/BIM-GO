@@ -8,6 +8,32 @@
   3. 版本号规则：功能或行为变化 +0.1，缺陷修复 +0.0.1。
 
 
+v3.39.0　2026-12-28
+----------------------------------------------------------------
+类型：新增/行为变化（点击模型构件 → 项目浏览器自动展开并定位对应构件）
+背景：用户点击模型构件后，左侧构件树停在原页签/原展开状态，找不到对应节点（尤其
+      项目浏览器三级目录惰性构建，未展开的构件没有 treeId，原 selectObject 高亮失效）。
+改动（preview/js/app.js）：
+  - 新增 switchTreeMode(mode)：页签切换统一入口（UI 点击 / 点击模型跳转共用），
+    切页签同步按钮 active、重建树并 applyVisibility()（保持 v3.32 管井联动）；
+  - 新增 revealInFamilyTree(obj)：
+    1) 当前不在「项目浏览器」页签时自动切回 family；
+    2) 若树搜索框有过滤文本则清空，保证目标行可见；
+    3) 按 类别 → 族/类型 的 groupKey 找到对应合成行，调用 ensureChildren() 逐级展开
+       惰性目录并用 treeRowByGroup() 精确定位；
+    4) 用 row.classList.add('selected') + scrollIntoView({block:'center'}) 选中并滚动到
+       构件树可视区中部；异常 try/catch 不影响三维选中与属性面板；
+  - 新增 treeRowForObject(obj) 并让 selectObject 复用：校验 treeNodes[treeId] === obj，
+    避免其它页签遗留 treeId 在新树中撞号错选；
+  - handleClick 选中构件后调用 revealInFamilyTree(obj)。
+验证（启元大沙路学校-教学楼.glb，1400×900 headless）：
+  - 在「专业」页签点击柱子 7639465 → 自动切回「项目浏览器」并展开到叶子，
+    选中行 element_7639465 可见（treeBody scrollTop 11305，1 个 selected）；
+  - 树搜索框填 zzzz 过滤后点击墙体 7708687 → 清空搜索、展开到类型行
+    「2C_蒸压沙加气混凝土砌块_200」，选中且滚动到可视区（scrollTop 52101）；
+  - 点击窗 7708711_p1 → 展开 Windows/C2425 并选中；多次点击均只保留 1 个选中行；
+  - node --check 通过；静态文件实时生效。README/更新日志同步 v3.39.0。
+
 v3.38.3　2026-12-28
 ----------------------------------------------------------------
 类型：文档（GitHub 首页 README.md 核心能力不再写作者署名）

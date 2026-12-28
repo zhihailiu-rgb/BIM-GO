@@ -1456,6 +1456,96 @@
     el.style.display = 'block';
   }
 
+  // v3.39.0：构件树页签切换统一入口（UI 点击 / 点击模型跳转共用）
+  function switchTreeMode(mode) {
+    if (!currentModel || !mode || mode === currentTreeMode) return;
+    currentTreeMode = mode;
+    var seg = $('dimMode');
+    if (seg) Array.prototype.forEach.call(seg.querySelectorAll('.seg-btn'), function (b) {
+      b.classList.toggle('active', b.dataset.mode === mode);
+    });
+    buildComponentTree(currentModel, mode);
+    // v3.32.0：页签切换后重算管井可见性联动（专业/系统页签启用，其余页签恢复原显隐）
+    applyVisibility();
+  }
+
+  // v3.39.0：点击模型构件 → 项目浏览器自动跳到对应构件
+  //   1) 不在「项目浏览器」页签时自动切回；2) 清空树搜索过滤；3) 按 类别→族→类型 逐级展开惰性目录；
+  //   4) 选中对应叶子行并滚动到可视区中部。
+  function treeRowByGroup(groupKey) {
+    var rows = $('treeBody').querySelectorAll('.tree-row');
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].dataset && rows[i].dataset.group === groupKey) return rows[i];
+    }
+    return null;
+  }
+  function openTreeRow(row) {
+    if (!row) return;
+    var item = row.parentNode;
+    if (!item) return;
+    var kids = null;
+    for (var i = 0; i < item.children.length; i++) {
+      if (item.children[i].classList && item.children[i].classList.contains('tree-children')) { kids = item.children[i]; break; }
+    }
+    if (!kids) return;
+    ensureChildren(kids);
+    kids.classList.remove('collapsed');
+    var twirl = row.querySelector('.twirl');
+    if (twirl && !twirl.classList.contains('leaf')) twirl.textContent = '▾';
+  }
+  function expandAncestorsForRow(row) {
+    var el = row;
+    while (el && el.id !== 'treeBody' && el !== document.body) {
+      var p = el.parentNode;
+      if (p && p.classList && p.classList.contains('tree-children')) {
+        ensureChildren(p);
+        p.classList.remove('collapsed');
+        var pr = p.previousElementSibling;
+        if (pr && pr.classList && pr.classList.contains('tree-row')) {
+          var tw = pr.querySelector('.twirl');
+          if (tw && !tw.classList.contains('leaf')) tw.textContent = '▾';
+        }
+      }
+      el = p;
+    }
+  }
+  function treeRowForObject(obj) {
+    var id = obj && obj.userData && obj.userData.treeId;
+    if (!id || treeNodes[id] !== obj) return null;   // 旧页签遗留的 treeId 可能撞号，必须校验节点身份
+    return $('treeBody').querySelector('.tree-row[data-id="' + id + '"]');
+  }
+  function revealInFamilyTree(obj) {
+    if (!currentModel || !obj) return;
+    try {
+      if (currentTreeMode !== 'family') switchTreeMode('family');
+      // 树内搜索文本可能把目标行隐藏；点击模型定位时清空过滤，保证树路径可见
+      if (searchQuery) {
+        searchQuery = '';
+        if ($('treeSearch')) $('treeSearch').value = '';
+        refreshTreeRowDisplay();
+      }
+      var row = treeRowForObject(obj);
+      if (!row) {
+        var cat = detectFamilyCategory(obj);
+        var rp = realProps(obj);
+        var fam = rp['类型名称'] || rp['Type Name'] || extractFamilyName(obj.name || '');
+        var catRow = treeRowByGroup('family:' + cat);
+        if (catRow) {
+          openTreeRow(catRow);
+          var famRow = treeRowByGroup('family:' + cat + '|' + fam);
+          if (famRow) openTreeRow(famRow);
+        }
+        row = treeRowForObject(obj);
+      }
+      if (!row) return;
+      expandAncestorsForRow(row);   // 目标行可能已建但在折叠的目录里，逐级展开祖先
+      if (selectedRow) selectedRow.classList.remove('selected');
+      row.classList.add('selected');
+      selectedRow = row;
+      if (row.scrollIntoView) row.scrollIntoView({ block: 'center', inline: 'nearest' });
+    } catch (err) { /* 定位失败不影响三维选中 */ }
+  }
+
   // v3.33.0：搜索框支持按节点名 / element_id 直接定位构件
   //   element_3327467_p1 / element_3327467 / 3327467 → 选中 + 相机聚焦 + 右侧属性面板
   function locateByElementQuery(raw) {
@@ -1972,13 +2062,12 @@
     if (selectionHelper) { scene.remove(selectionHelper); selectionHelper.geometry.dispose(); selectionHelper = null; }
     if (!box.isEmpty()) { selectionHelper = new THREE.Box3Helper(box, 0x3ecf8e); scene.add(selectionHelper); }
     showProperties(obj);
-    // 高亮树中对应行
-    if (selectedRow) selectedRow.classList.remove('selected');
-    var id = obj.userData.treeId;
-    if (id) {
-      var row = $('treeBody').querySelector('.tree-row[data-id="' + id + '"]');
-      if (row) { row.classList.add('selected'); selectedRow = row; row.scrollIntoView({ block: 'nearest' }); }
-    }
+    // 高亮树中对应行（校验 treeId 属于当前树节点，避免旧页签 treeId 撞号错选）
+    if (selectedRow) { selectedRow.classList.remove('selected'); selectedRow = null; }
+    var row = treeRowForObject(obj);
+    var id = obj.userData && obj.userData.treeId;
+    if (row) { row.classList.add('selected'); selectedRow = row; row.scrollIntoView({ block: 'nearest' }); }
+    else if (id) { /* 行未建（项目浏览器未展开）交由 revealInFamilyTree 处理 */ }
   }
 
   // Revit 属性面板标准分组映射：字段 -> 所属分组（一个字段可属多个组，如"系统类型"同时在文字/机械）
@@ -2768,11 +2857,7 @@
         if (!btn) return;
         var mode = btn.dataset.mode;
         if (!mode || mode === currentTreeMode) return;
-        currentTreeMode = mode;
-        Array.prototype.forEach.call($('dimMode').querySelectorAll('.seg-btn'), function (b) { b.classList.toggle('active', b === btn); });
-        buildComponentTree(currentModel, currentTreeMode);
-        // v3.32.0：页签切换后重算管井可见性联动（专业/系统页签启用，其余页签恢复原显隐）
-        applyVisibility();
+        switchTreeMode(mode);
       });
     }
     $('floorHeight').addEventListener('input', function () {
@@ -2862,6 +2947,7 @@
     else {
       var obj = hit.object;
       selectObject(obj);
+      revealInFamilyTree(obj);   // v3.39.0：项目浏览器跳到对应构件
       setStatus('已选中：' + (obj.name || obj.type));
     }
   }
