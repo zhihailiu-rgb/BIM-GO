@@ -1567,6 +1567,7 @@
       if (currentModel) currentModel.traverse(function (o) { if (o.isMesh) allMeshes.push(o); });
       wrapWithAllRoot(allMeshes);
     }
+    syncDimModeButtons(currentTreeMode);
     computeDims();
     refreshTreeRowDisplay();
   }
@@ -1666,6 +1667,9 @@
     if (seg) Array.prototype.forEach.call(seg.querySelectorAll('.seg-btn'), function (b) {
       b.classList.toggle('active', b.dataset.mode === mode);
     });
+    // v3.39.6：「估算层高」滑块只在「楼层」页签显示——它仅是无标高/楼层名构件的高度估算兜底，
+    // 在其余页签下调节不会改变分组，常显反而误导用户。
+    if ($('floorHeightRow')) $('floorHeightRow').style.display = (mode === 'floor') ? '' : 'none';
   }
   function switchTreeMode(mode) {
     if (!currentModel || !mode || mode === currentTreeMode) return;
@@ -3144,9 +3148,12 @@
         switchTreeMode(mode);
       });
     }
-    $('floorHeight').addEventListener('input', function () {
-      if (currentTreeMode === 'floor') buildComponentTree(currentModel, currentTreeMode);
-      else computeDims();
+    if ($('floorHeight')) $('floorHeight').addEventListener('input', function () {
+      var fh = parseFloat(this.value) || 3;
+      if ($('floorHeightVal')) $('floorHeightVal').textContent = fh.toFixed(1);
+      // v3.39.6：只在「楼层」页签重建树（该滑块仅影响无标高/楼层名构件的层高估算）；
+      // 去掉原先非楼层页签里无可见效果的 computeDims() 全量遍历。
+      if (currentTreeMode === 'floor' && currentModel) buildComponentTree(currentModel, currentTreeMode);
     });
     // 构件树行内「导出该层级 / 该目录」按钮（事件委托）
     $('treeBody').addEventListener('click', function (e) {
@@ -3823,7 +3830,7 @@
           "② 二级系统分类：realProps['系统分类'] / mep_system_classification，空→'未分系统'",
           "③ 三级系统类型：realProps['系统类型'] / mep_system_type，'$'/空→'未分类型'（末级，点击框选整组）"
         ],
-        rules: "floorKeySort：字母前缀相同则按数字升序（B1<B2<F1<F2）；层高滑块实时重算",
+        rules: "floorKeySort：字母前缀相同则按数字升序（B1<B2<F1<F2）；「估算层高」滑块仅在本页签显示，只对无标高且无楼层名的构件按包围盒高度÷层高实时估算",
         well_link: "本页签同样含系统分类/系统类型层级：筛选出部分系统（如仅勾某系统的「污水」）时，含「可见性」组的管井按『可见性勾选项 ∩ 当前可见系统对应的专业』有交集才显示；只按楼层勾选、系统全部可见时不触发联动。"
       }
     },

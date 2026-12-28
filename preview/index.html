@@ -255,8 +255,8 @@
           <button class="seg-btn" data-mode="system">系统</button>
           <button class="seg-btn" data-mode="floor">楼层</button>
         </div>
-        <div class="ctrl" style="margin-top:4px;">
-          <label>层高（模型单位）<span class="val" id="floorHeightVal">3.0</span></label>
+        <div class="ctrl" id="floorHeightRow" style="margin-top:4px;display:none;" title="仅对无 Revit 标高属性、且名称不含楼层字样的构件，按包围盒高度÷层高估算所属层；有标高或楼层名的构件不受影响">
+          <label>估算层高（模型单位）<span class="val" id="floorHeightVal">3.0</span></label>
           <input type="range" id="floorHeight" min="0.5" max="20" step="0.5" value="3" />
         </div>
         <div id="treeBody"><div class="tree-empty">加载模型后显示构件树</div></div>

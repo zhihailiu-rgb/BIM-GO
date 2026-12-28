@@ -8,6 +8,29 @@
   3. 版本号规则：功能或行为变化 +0.1，缺陷修复 +0.0.1。
 
 
+v3.39.6　2026-12-28
+----------------------------------------------------------------
+类型：交互优化（「层高」滑块仅保留在「楼层」页签并改名为「估算层高」）
+背景：用户询问 BIM 构件树中的「层高」是否没什么用。核查代码确认：
+  - detectFloor 优先级为 Revit「标高」→ 名称楼层字样（B1/3F/F2/Level3/3层/L3）→
+    包围盒中心高度÷floorH 兜底估算。该滑块（floorH）仅在最后一种兜底情形下参与计算；
+  - 在默认分类/项目浏览器/专业/系统四个页签下拖动它，树分组完全不变，仅白跑一次
+    computeDims() 全量遍历（且 dimMeta/dimCounts/dimLevel/dimFloor 结果无外部读取方）；
+  - 原控件常显于五个页签下方且只写「层高（模型单位）」，容易让人误以为能调整楼层划分。
+改动：
+  - preview/index.html：层高容器加 id="floorHeightRow" 并默认 display:none；
+    文案改为「估算层高（模型单位）」，加 title 说明适用条件与优先级。
+  - preview/js/app.js：
+    1) syncDimModeButtons() 与 buildComponentTree() 同步 #floorHeightRow 显隐
+       （仅 mode==='floor' 时显示）；
+    2) #floorHeight input 事件：始终刷新数值文本，仅在「楼层」页签且有模型时重建树；
+       删除非楼层页签的 computeDims() 调用；
+    3) TREE_LOGIC.tabs.floor.rules 补充估算层高适用范围说明。
+验证（Chrome 无头 CDP 实测 model.glb）：默认分类与项目浏览器下 floorHeightRow 均 display:none；
+  切到楼层页签显示 block；滑块 3.0→0.5 时兜底高度分组从 1F(233) 变为 1F(229)/2F(3)/3F(1)。
+涉及文件：preview/index.html、preview/js/app.js、README.txt、更新日志.txt
+
+
 v3.39.5　2026-12-28
 ----------------------------------------------------------------
 类型：缺陷修复 + 页签顺序调整
