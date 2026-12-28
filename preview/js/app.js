@@ -795,6 +795,12 @@
       }
     });
     setPerfMode(_triCount > 600000);
+    // v3.39.4：按模型类型自动选中合适的页签——Revit 模型默认「项目浏览器」，
+    // 无 Revit 属性的通用 GLB 默认「默认分类」（若用户原先在专业/系统/楼层则保留）。
+    var _bim = modelHasBimProps();
+    if (_bim && currentTreeMode === 'default') currentTreeMode = 'family';
+    else if (!_bim && currentTreeMode === 'family') currentTreeMode = 'default';
+    syncDimModeButtons(currentTreeMode);
     buildComponentTree(currentModel, currentTreeMode);
     setupAnimations(gltf.animations || []);
     setupSkeleton(currentModel);
@@ -1002,6 +1008,14 @@
   //   hierarchyContainer()：从 currentModel 沿「唯一子 Group」下钻到实际组件容器；
   //   hierarchyRoots()：容器下的直属子节点（每个即一个可独立选中的组件）；
   //   pickComponentOf(mesh)：把命中的零件 Mesh 归并回其所属组件根（有 element_id 的 BIM 模型直接返回自身）。
+  function modelHasBimProps() {
+    var has = false;
+    if (currentModel) currentModel.traverse(function (o) {
+      if (has || !o.isMesh || !o.userData) return;
+      if (o.userData.element_id || o.userData.revit_properties || o.userData.revit_properties_zh) has = true;
+    });
+    return has;
+  }
   function hierarchyContainer() {
     var r = currentModel;
     while (r && r.children && r.children.length === 1) {
@@ -1231,7 +1245,51 @@
       parentEl.appendChild(item);
     }
 
-    // v3.39.3：通用 GLB 默认分类目录（合成行，下辖整件组件 buildNode；与项目浏览器同构）
+    // v3.39.3：通用 GLB 默认分类目录（合成行，下辖整件组件 buildNode；仅用于「默认分类」页签）
+    function buildFamilyTreeInto(container) {
+      // 项目浏览器：从构件名/祖先名推断族类别与族名，形成 类别 → 族 → 类型 三级
+      var catMap = {};
+      if (currentModel) currentModel.traverse(function (o) {
+        if (!o.isMesh) return;
+        var cat = detectFamilyCategory(o);
+        // 族名优先用真实「类型名称」（v2.5），缺失才回退名称推断
+        var rp = realProps(o);
+        var fam = rp['类型名称'] || rp['Type Name'] || extractFamilyName(o.name || '');
+        if (!catMap[cat]) catMap[cat] = {};
+        if (!catMap[cat][fam]) catMap[cat][fam] = [];
+        catMap[cat][fam].push(o);
+      });
+      var cats = Object.keys(catMap).sort(function (a, b) {
+        if (a === '其他') return 1;
+        if (b === '其他') return -1;
+        return a.localeCompare(b, 'zh-CN');
+      });
+      if (!cats.length) container.innerHTML = '<div class="tree-empty">未识别到可分组构件</div>';
+      else cats.forEach(function (c) { buildFamilyGroup(c, 'family:' + c, catMap[c], container, 1); });
+    }
+    function buildGenericDefaultTreeInto(container) {
+      if (currentModel) currentModel.traverse(function (o) {
+        if (o.userData && o.userData.componentRoot) delete o.userData.componentRoot;
+      });
+      var hRoots = hierarchyRoots();
+      if (!hRoots.length) { container.innerHTML = '<div class="tree-empty">未识别到可分组构件</div>'; return; }
+      // v3.39.3：按默认分类归组（规则表顺序 + 默认分类兜底），分类下仍按整件组件展示
+      var gcatMap = {};
+      hRoots.forEach(function (r) {
+        if (r.userData) r.userData.componentRoot = true;
+        var gc = genericCategoryOf(r);
+        if (!gcatMap[gc]) gcatMap[gc] = [];
+        gcatMap[gc].push(r);
+      });
+      var gcats = Object.keys(gcatMap).sort(function (a, b) {
+        if (a === GENERIC_CAT_FALLBACK) return 1;
+        if (b === GENERIC_CAT_FALLBACK) return -1;
+        var ia = GENERIC_CAT_RULES.findIndex(function (x) { return x[0] === a; });
+        var ib = GENERIC_CAT_RULES.findIndex(function (x) { return x[0] === b; });
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+      });
+      gcats.forEach(function (gc) { buildGenericCategoryGroup(gc, 'gcat:' + gc, gcatMap[gc], container); });
+    }
     function buildGenericCategoryGroup(title, groupKey, comps, parentEl) {
       var item = document.createElement('div'); item.className = 'tree-item group-item';
       var row = document.createElement('div'); row.className = 'tree-row group-row'; row.dataset.synthetic = '1'; row.dataset.group = groupKey;
@@ -1435,67 +1493,32 @@
     }
 
     if (mode === 'family') {
-      // v3.39.2：先判断是否带 Revit 构件元数据；没有（通用 GLB）时保留原始节点层级，
-      // 按「组件组 → 零件」展示，避免把 003-monitor-24-inch 这类组件拆散成 /0../3 四个零件。
-      var hasBimProps = false;
+      // 项目浏览器保持 Revit 原生分类逻辑（类别 → 族 → 类型）不变；
+      // 通用 GLB 的整件层级/默认分类统一放在新增的「默认分类」页签，互不影响。
+      treeGenericMode = false;
       if (currentModel) currentModel.traverse(function (o) {
-        if (hasBimProps || !o.isMesh || !o.userData) return;
-        if (o.userData.element_id || o.userData.revit_properties || o.userData.revit_properties_zh) hasBimProps = true;
+        if (o.userData && o.userData.componentRoot) delete o.userData.componentRoot;
       });
-      treeGenericMode = !hasBimProps;
-      if (!hasBimProps) {
-        if (currentModel) currentModel.traverse(function (o) {
-          if (o.userData && o.userData.componentRoot) delete o.userData.componentRoot;
-        });
-        var hRoots = hierarchyRoots();
-        if (!hRoots.length) container.innerHTML = '<div class="tree-empty">未识别到可分组构件</div>';
-        else {
-          // v3.39.3：按默认分类归组（规则表顺序 + 默认分类兜底），分类下仍按整件组件展示
-          var gcatMap = {};
-          hRoots.forEach(function (r) {
-            if (r.userData) r.userData.componentRoot = true;
-            var gc = genericCategoryOf(r);
-            if (!gcatMap[gc]) gcatMap[gc] = [];
-            gcatMap[gc].push(r);
-          });
-          var gcats = Object.keys(gcatMap).sort(function (a, b) {
-            if (a === GENERIC_CAT_FALLBACK) return 1;
-            if (b === GENERIC_CAT_FALLBACK) return -1;
-            var ia = GENERIC_CAT_RULES.findIndex(function (x) { return x[0] === a; });
-            var ib = GENERIC_CAT_RULES.findIndex(function (x) { return x[0] === b; });
-            return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
-          });
-          gcats.forEach(function (gc) { buildGenericCategoryGroup(gc, 'gcat:' + gc, gcatMap[gc], container); });
-        }
+      buildFamilyTreeInto(container);
+    } else if (mode === 'default') {
+      // 新增「默认分类」页签：Revit 模型沿用真实类别树；无 Revit 属性的通用 GLB
+      // 按默认分类（电脑与显示设备/办公家具/...）→ 整件组件 → 零件展示。
+      if (modelHasBimProps()) {
+        treeGenericMode = false;
+        buildFamilyTreeInto(container);
       } else {
-        // 项目浏览器：从构件名/祖先名推断族类别与族名，形成 类别 → 族 → 类型 三级
-        var catMap = {};
-        if (currentModel) currentModel.traverse(function (o) {
-          if (!o.isMesh) return;
-          var cat = detectFamilyCategory(o);
-          // 族名优先用真实「类型名称」（v2.5），缺失才回退名称推断
-          var rp = realProps(o);
-          var fam = rp['类型名称'] || rp['Type Name'] || extractFamilyName(o.name || '');
-          if (!catMap[cat]) catMap[cat] = {};
-          if (!catMap[cat][fam]) catMap[cat][fam] = [];
-          catMap[cat][fam].push(o);
-        });
-        var cats = Object.keys(catMap).sort(function (a, b) {
-          if (a === '其他') return 1;
-          if (b === '其他') return -1;
-          return a.localeCompare(b, 'zh-CN');
-        });
-        if (!cats.length) container.innerHTML = '<div class="tree-empty">未识别到可分组构件</div>';
-        else cats.forEach(function (c) { buildFamilyGroup(c, 'family:' + c, catMap[c], container, 1); });
+        treeGenericMode = true;
+        buildGenericDefaultTreeInto(container);
       }
     } else if (mode === 'system' || mode === 'discipline' || mode === 'floor') {
+      treeGenericMode = false;
       // v3.7.5：三页签统一多级分组，末级到"系统类型"为止（不展开到构件）
       buildDimTree(mode, container);
     } else {
       // tree 模式已移除（v2.9）；任何未知/旧值兜底到项目浏览器
       if (mode === 'tree') return buildComponentTree(root, 'family');
     }
-    if (mode === 'family' || mode === 'system' || mode === 'discipline' || mode === 'floor') {
+    if (mode === 'family' || mode === 'default' || mode === 'system' || mode === 'discipline' || mode === 'floor') {
       var allMeshes = [];
       if (currentModel) currentModel.traverse(function (o) { if (o.isMesh) allMeshes.push(o); });
       wrapWithAllRoot(allMeshes);
@@ -1594,13 +1617,16 @@
   }
 
   // v3.39.0：构件树页签切换统一入口（UI 点击 / 点击模型跳转共用）
-  function switchTreeMode(mode) {
-    if (!currentModel || !mode || mode === currentTreeMode) return;
-    currentTreeMode = mode;
+  function syncDimModeButtons(mode) {
     var seg = $('dimMode');
     if (seg) Array.prototype.forEach.call(seg.querySelectorAll('.seg-btn'), function (b) {
       b.classList.toggle('active', b.dataset.mode === mode);
     });
+  }
+  function switchTreeMode(mode) {
+    if (!currentModel || !mode || mode === currentTreeMode) return;
+    currentTreeMode = mode;
+    syncDimModeButtons(mode);
     buildComponentTree(currentModel, mode);
     // v3.32.0：页签切换后重算管井可见性联动（专业/系统页签启用，其余页签恢复原显隐）
     applyVisibility();
@@ -1654,7 +1680,10 @@
   function revealInFamilyTree(obj) {
     if (!currentModel || !obj) return;
     try {
-      if (currentTreeMode !== 'family') switchTreeMode('family');
+      // v3.39.4：Revit 模型定位到「项目浏览器」，通用 GLB 定位到「默认分类」页签
+      var genericObj = !modelHasBimProps();
+      var targetMode = genericObj ? 'default' : 'family';
+      if (currentTreeMode !== targetMode) switchTreeMode(targetMode);
       // 树内搜索文本可能把目标行隐藏；点击模型定位时清空过滤，保证树路径可见
       if (searchQuery) {
         searchQuery = '';
@@ -1663,7 +1692,7 @@
       }
       var row = treeRowForObject(obj);
       if (!row) {
-        if (treeGenericMode) {
+        if (genericObj) {
           // 通用 GLB：先展开默认分类目录，再定位整件组件行
           var gcomp = pickComponentOf(obj);
           var gcat = genericCategoryOf(gcomp);
@@ -3693,7 +3722,7 @@
       source: "node.userData.revit_properties_zh → revit_properties → (空则启发式)",
       fields_from_glb: "转码层 inject_props.py 写入 GLB extras；前端 realProps(o) 读取",
       source_mark: "node.userData.dimSource[dim] = 'revit'(真实属性) | 'inferred'(启发式)",
-      root: "四页签顶层统一合成行「全部 (N)」：默认展开，不对应单个 3D 节点；勾选联动全部构件显隐，⤓ 导出全部；各级目录勾选态由 groupRows[].meshes 数据驱动回算（refreshTreeChecks）。",
+      root: "五页签顶层统一合成行「全部 (N)」：默认展开，不对应单个 3D 节点；勾选联动全部构件显隐，⤓ 导出全部；各级目录勾选态由 groupRows[].meshes 数据驱动回算（refreshTreeChecks）。",
       note: "颜色/属性/构件树三处共用 realProps()，口径一致；属性缺失时回退名称推断。"
     },
     tabs: {
@@ -3707,6 +3736,16 @@
         ],
         family_name: "族名 = realProps['类型名称'] / ['Type Name']，缺失时 extractFamilyName(名称)：去编号前缀 + LOD/mesh/版本/尺寸后缀",
         rules: "REVIT_CAT_RULES 18 类：幕墙/栏杆扶手/楼梯/门/窗/天花板/屋顶/楼板/墙/柱/梁/基础/风管/电缆桥架/管道/照明设备/家具/绿化景观/机械设备"
+      },
+      default: {
+        name: "默认分类",
+        structure: "全部 → 默认分类（或 Revit 模型沿用 类别 → 族 → 类型）→ 整件组件 → 零件（通用 GLB）",
+        priority: [
+          "① Revit 模型（存在任意 element_id / revit_properties）：与项目浏览器同构，按真实类别树展示",
+          "② 无 Revit 属性的通用 GLB：按组件名称关键词归入 隔断屏风 / 电脑与显示设备 / 办公设备 / 照明灯具 / 绿植景观 / 办公家具 / 生活用品",
+          "③ 规则未命中统一归入「默认分类」；加载通用 GLB 时自动选中本页签"
+        ],
+        rules: "GENERIC_CAT_RULES 关键词规则 + GENERIC_CAT_FALLBACK='默认分类'；分类下按 GLB 原始组件组（Group）整件展示，点击零件归并到组件；支持勾选显隐与导出。项目浏览器仍只负责 Revit 类别→族→类型，二者互不影响。"
       },
       discipline: {
         name: "专业",
@@ -3746,7 +3785,7 @@
     },
     // 供开发人员调用的辅助函数
     api: {
-      get: "window.BIMGO_TREE_LOGIC.tabs[mode]  // mode: family|discipline|system|floor",
+      get: "window.BIMGO_TREE_LOGIC.tabs[mode]  // mode: family|discipline|system|floor|default",
       detect: "构件树构建入口 buildComponentTree(root, mode)；取值函数 detectFamilyCategory/detectDiscipline/detectSystem/detectFloor",
       source_of: "node.userData.dimSource = {family:'revit'|'inferred', disc:..., floor:...}",
       well_link: "v3.32.1 管井可见性联动：applyWellVisibilityLink()（applyVisibility 调用；discipline / system / floor 三个含系统分类的页签生效，family 不联动）；专业映射见 WELL_TYPE_RULES / WELL_PREFIX_RULES"
@@ -3762,7 +3801,7 @@
       '<b style="color:#9fe6ff;">通用数据源</b><br>' + TREE_LOGIC.common.source + '<br>' +
       '<span style="color:#8aa;">' + TREE_LOGIC.common.note + '</span>' +
       '<div style="margin-top:6px; color:#9fe6ff;"><b>顶层「全部」目录：</b>' + TREE_LOGIC.common.root + '</div></div>');
-    var tabOrder = ['family', 'discipline', 'system', 'floor'];
+    var tabOrder = ['family', 'default', 'discipline', 'system', 'floor'];
     tabOrder.forEach(function (key) {
       var t = TREE_LOGIC.tabs[key];
       h.push('<div style="border:1px solid rgba(79,209,255,.2); border-radius:10px; padding:12px 14px; margin-bottom:12px;">');

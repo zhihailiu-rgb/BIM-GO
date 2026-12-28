@@ -209,3 +209,6 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* v3.39.4：构件树五个页签（项目浏览器/专业/系统/楼层/默认分类）窄排 */
+#dimMode .seg-btn { font-size: 11px; padding: 7px 0; }
