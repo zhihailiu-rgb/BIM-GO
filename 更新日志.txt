@@ -8,6 +8,34 @@
   3. 版本号规则：功能或行为变化 +0.1，缺陷修复 +0.0.1。
 
 
+v3.39.2　2026-12-28
+----------------------------------------------------------------
+类型：缺陷修复（通用 GLB 项目浏览器丢失组件层级，导致显示器等无法整件选中）
+背景：用户提供 model.glb（3dassets.dev，280 节点/136 网格，无任何 Revit extras）：
+      层级为 scene → open-plan-floor-plate(46 子节点) → 例如 003-monitor-24-inch(Group，
+      4 个零件 Mesh /0../3) → 零件；无 element_id。旧逻辑（v2.9 移除原始「构件」层级树后）
+      项目浏览器仅收集 leaf Mesh，把一台显示器拆成 4 个零件行；拾取又只返回命中的零件
+      Mesh，无法单独选中「整台显示器」，看起来像构件被编组/无法选中。
+改动（preview/js/app.js）：
+  - 新增通用 GLB 组件层级：hierarchyContainer()（沿唯一子 Group 下钻到组件容器）、
+    hierarchyRoots()（容器直属子节点=可独立选中组件）、pickComponentOf(mesh)（命中零件
+    归并到所属组件根；带 element_id/Revit 属性的 BIM 模型直接返回自身，行为不变）；
+  - buildComponentTree 的 family（项目浏览器）分支先检测是否有 Revit 属性：无属性时
+    按真实节点层级 buildNode(组件根) 惰性展示（如 003-monitor-24-inch 为一行，展开见 4 个
+    零件），仍保持四个页签不新增入口；组件根标记 userData.componentRoot；
+  - 拾取 getPickCandidates 候选去重键改用组件根 uuid（同组件零件不再占多个候选），
+    handleClick 选中前 pickComponentOf 归并到整台组件；
+  - applyVisibility 祖先级联、treeSetAll、全部勾选、buildNode 勾选均纳入 componentRoot
+    组节点，保证组件级显隐与全部勾选联动。
+验证（C:\\Users\\zhiha\\Downloads\\model.glb，1400×900 headless 本地上传到预览）：
+  - 项目浏览器顶层显示「全部(233)」+ 46 个组件行（003/004/011/012/019/020-monitor-24-inch、
+    005/013/021-desk-mounted-screen 等），不再拆散成 /0../3；
+  - 点击屏幕零件命中 005-desk-mounted-screen1，状态栏/树选中整件 005-desk-mounted-screen
+    （Group，包含 4 网格），项目浏览器定位对应行；
+  - 取消 003-monitor-24-inch 勾选后 4 个零件全部隐藏、组行未勾选；组件集显隐联动正常；
+  - 启元 BIM 模型回归：项目浏览器仍为分类三级树（全部(10024)+类别行），点击柱 7639465
+    拾取与树定位正常；node --check 通过；静态文件实时生效。
+
 v3.39.1　2026-12-28
 ----------------------------------------------------------------
 类型：缺陷修复/增强（模型拾取：部分构件点不中、被透明层/重叠面/剖切面挡住）

@@ -995,6 +995,38 @@
     return '节点 ' + i;
   }
 
+  // ======== v3.39.2：通用 GLB 组件层级（无 Revit element_id 的模型）========
+  // 模型形如 scene → 单一包装根(Group) → 组件组(Group，如 003-monitor-24-inch) → 零件 Mesh。
+  // 旧逻辑项目浏览器只收集 leaf Mesh、拾取也只返回 leaf Mesh，导致一台显示器被拆成
+  // 4 个零件、无法按「整台显示器」选中。这里统一：
+  //   hierarchyContainer()：从 currentModel 沿「唯一子 Group」下钻到实际组件容器；
+  //   hierarchyRoots()：容器下的直属子节点（每个即一个可独立选中的组件）；
+  //   pickComponentOf(mesh)：把命中的零件 Mesh 归并回其所属组件根（有 element_id 的 BIM 模型直接返回自身）。
+  function hierarchyContainer() {
+    var r = currentModel;
+    while (r && r.children && r.children.length === 1) {
+      var c = r.children[0];
+      if (c && !c.isMesh && !c.isSprite && c.children && c.children.length) { r = c; continue; }
+      break;
+    }
+    return r || null;
+  }
+  function hierarchyRoots() {
+    var r = hierarchyContainer();
+    if (!r) return [];
+    if (r.isMesh) return [r];
+    return (r.children || []).slice();
+  }
+  function pickComponentOf(obj) {
+    if (!obj || !currentModel) return obj;
+    var r = hierarchyContainer();
+    if (!r || r.isMesh || obj === r) return obj;
+    var node = obj;
+    while (node && node.parent && node.parent !== r && node.parent !== currentModel) node = node.parent;
+    if (node && node.parent === r) return node;
+    return obj;
+  }
+
   function buildComponentTree(root, mode) {
     mode = mode || currentTreeMode || 'tree';
     currentTreeMode = mode;
@@ -1025,7 +1057,12 @@
       twirl.textContent = hasKids ? '▸' : '•';   // 默认收起
       var cbx = document.createElement('input'); cbx.type = 'checkbox'; cbx.className = 'cbx';
       cbx.checked = (obj.userData.cbxVisible !== false);
-      cbx.addEventListener('change', function () { obj.userData.cbxVisible = cbx.checked; applyVisibility(); refreshTreeChecks(); });
+      cbx.addEventListener('change', function () {
+        obj.userData.cbxVisible = cbx.checked;
+        // 通用 GLB 组件组勾选：同步到组内零件，保证取消/恢复后状态一致
+        if (obj.userData && obj.userData.componentRoot) obj.traverse(function (d) { if (d.isMesh) d.userData.cbxVisible = cbx.checked; });
+        applyVisibility(); refreshTreeChecks();
+      });
       cbx.addEventListener('click', function (e) { e.stopPropagation(); });
       var lbl = document.createElement('span'); lbl.className = 'lbl'; lbl.textContent = labelOverride || nodeLabel(obj, idc);
       lbl.title = (obj.name || '') + '  [' + obj.type + ']';
@@ -1323,6 +1360,9 @@
       });
       cbx.addEventListener('change', function () {
         allMeshes.forEach(function (m) { m.userData.cbxVisible = cbx.checked; });
+        if (currentModel) currentModel.traverse(function (o) {
+          if (o.userData && o.userData.componentRoot) o.userData.cbxVisible = cbx.checked;
+        });
         applyVisibility();
         refreshTreeChecks();
       });
@@ -1333,25 +1373,44 @@
     }
 
     if (mode === 'family') {
-      // 项目浏览器：从构件名/祖先名推断族类别与族名，形成 类别 → 族 → 类型 三级
-      var catMap = {};
+      // v3.39.2：先判断是否带 Revit 构件元数据；没有（通用 GLB）时保留原始节点层级，
+      // 按「组件组 → 零件」展示，避免把 003-monitor-24-inch 这类组件拆散成 /0../3 四个零件。
+      var hasBimProps = false;
       if (currentModel) currentModel.traverse(function (o) {
-        if (!o.isMesh) return;
-        var cat = detectFamilyCategory(o);
-        // 族名优先用真实「类型名称」（v2.5），缺失才回退名称推断
-        var rp = realProps(o);
-        var fam = rp['类型名称'] || rp['Type Name'] || extractFamilyName(o.name || '');
-        if (!catMap[cat]) catMap[cat] = {};
-        if (!catMap[cat][fam]) catMap[cat][fam] = [];
-        catMap[cat][fam].push(o);
+        if (hasBimProps || !o.isMesh || !o.userData) return;
+        if (o.userData.element_id || o.userData.revit_properties || o.userData.revit_properties_zh) hasBimProps = true;
       });
-      var cats = Object.keys(catMap).sort(function (a, b) {
-        if (a === '其他') return 1;
-        if (b === '其他') return -1;
-        return a.localeCompare(b, 'zh-CN');
-      });
-      if (!cats.length) container.innerHTML = '<div class="tree-empty">未识别到可分组构件</div>';
-      else cats.forEach(function (c) { buildFamilyGroup(c, 'family:' + c, catMap[c], container, 1); });
+      if (!hasBimProps) {
+        if (currentModel) currentModel.traverse(function (o) {
+          if (o.userData && o.userData.componentRoot) delete o.userData.componentRoot;
+        });
+        var hRoots = hierarchyRoots();
+        if (!hRoots.length) container.innerHTML = '<div class="tree-empty">未识别到可分组构件</div>';
+        else hRoots.forEach(function (r) {
+          if (r.userData) r.userData.componentRoot = true;
+          buildNode(r, container);
+        });
+      } else {
+        // 项目浏览器：从构件名/祖先名推断族类别与族名，形成 类别 → 族 → 类型 三级
+        var catMap = {};
+        if (currentModel) currentModel.traverse(function (o) {
+          if (!o.isMesh) return;
+          var cat = detectFamilyCategory(o);
+          // 族名优先用真实「类型名称」（v2.5），缺失才回退名称推断
+          var rp = realProps(o);
+          var fam = rp['类型名称'] || rp['Type Name'] || extractFamilyName(o.name || '');
+          if (!catMap[cat]) catMap[cat] = {};
+          if (!catMap[cat][fam]) catMap[cat][fam] = [];
+          catMap[cat][fam].push(o);
+        });
+        var cats = Object.keys(catMap).sort(function (a, b) {
+          if (a === '其他') return 1;
+          if (b === '其他') return -1;
+          return a.localeCompare(b, 'zh-CN');
+        });
+        if (!cats.length) container.innerHTML = '<div class="tree-empty">未识别到可分组构件</div>';
+        else cats.forEach(function (c) { buildFamilyGroup(c, 'family:' + c, catMap[c], container, 1); });
+      }
     } else if (mode === 'system' || mode === 'discipline' || mode === 'floor') {
       // v3.7.5：三页签统一多级分组，末级到"系统类型"为止（不展开到构件）
       buildDimTree(mode, container);
@@ -1389,7 +1448,7 @@
     //          否则「全不选后再单独勾一个分组」会被祖先 cbx 级联永久挡住。
     if (currentModel) currentModel.traverse(function (o) {
       if (!o.userData) return;
-      if (o.isMesh || o.userData.element_id) o.userData.cbxVisible = visible;
+      if (o.isMesh || (o.userData && (o.userData.element_id || o.userData.componentRoot))) o.userData.cbxVisible = visible;
     });
     applyVisibility();
     refreshTreeChecks();
@@ -1892,7 +1951,7 @@
       var cbxOk = true, p = o.parent;
       while (p && p !== currentModel.parent) {
         // v3.32.0：只认构件级祖先（mesh / element_id）的勾选，容器 Group 不参与级联
-        if (p.userData && p.userData.cbxVisible === false && (p.isMesh || p.userData.element_id)) { cbxOk = false; break; }
+        if (p.userData && p.userData.cbxVisible === false && (p.isMesh || p.userData.element_id || p.userData.componentRoot)) { cbxOk = false; break; }
         p = p.parent;
       }
       var selfCbx = (o.userData.cbxVisible !== false);
@@ -2089,8 +2148,9 @@
       var h = hits[i];
       if (!isVisibleChain(h.object)) continue;
       if (hitClippedByPlanes(h)) continue;
+      var comp = pickComponentOf(h.object);
       arr.push({ hit: h, score: pickScore(h), see: meshIsSeeThrough(h.object),
-                 eid: String((h.object.userData && h.object.userData.element_id) || h.object.uuid) });
+                 eid: String((h.object.userData && h.object.userData.element_id) || comp.uuid) });
     }
     arr.sort(function (a, b) { return a.score - b.score; });
     var out = [], seen = {};
@@ -3018,7 +3078,7 @@
       idx = (_lastPick.idx + 1) % cands.length;
     }
     _lastPick = { x: e.clientX, y: e.clientY, t: now, idx: idx };
-    var obj = cands[idx].object;
+    var obj = pickComponentOf(cands[idx].object);   // v3.39.2：通用 GLB 命中的零件归并到组件组（整台显示器）
     selectObject(obj);
     revealInFamilyTree(obj);   // v3.39.0：项目浏览器跳到对应构件
     var msg = '已选中：' + (obj.name || obj.type);
