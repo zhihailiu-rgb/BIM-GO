@@ -1026,6 +1026,27 @@
     if (node && node.parent === r) return node;
     return obj;
   }
+  // v3.39.3：通用 GLB 默认分类——无 Revit 类别时按组件名称归入中文默认分类；
+  // 规则未命中统一进入「默认分类」，保证任何通用 GLB 都有可浏览的分类层级。
+  var GENERIC_CAT_RULES = [
+    ['隔断屏风', /acoustic[-_ ]?screen|screen[-_ ]?floor|divider|partition|cable[-_ ]?spine|privacy|acoustic[-_ ]?panel/],
+    ['电脑与显示设备', /monitor|display|screen|\bkeyboard\b|keyboard|mouse|webcam|laptop|computer|speaker|headset|dock/],
+    ['办公设备', /printer|scanner|copier|projector|shredder|phone[-_ ]?booth|telephone|phone/],
+    ['照明灯具', /task[-_ ]?light|\blight\b|\blamp\b|chandelier|sconce|lighting/],
+    ['绿植景观', /planter|\bplant\b|\btree\b|flower|landscape|greenery/],
+    ['办公家具', /bench[-_ ]?desk|bench|desk(?![-_ ]?mounted)|table|chair|stool|ottoman|sofa|seat|cabinet|pedestal|drawer|locker|shelf|bookcase|wardrobe|stand/],
+    ['生活用品', /\bmug\b|bottle|cup\b|coaster|name[-_ ]?plate|signage|waste|\bbin\b|recycling|basket|umbrella|tray/]
+  ];
+  var GENERIC_CAT_FALLBACK = '默认分类';
+  var treeGenericMode = false;
+  function genericCategoryOf(o) {
+    var s = String((o && o.name) || '').toLowerCase();
+    if (!s && o && o.traverse) o.traverse(function (d) { if (!s && d.name) s = String(d.name).toLowerCase(); });
+    for (var i = 0; i < GENERIC_CAT_RULES.length; i++) {
+      if (GENERIC_CAT_RULES[i][1].test(s)) return GENERIC_CAT_RULES[i][0];
+    }
+    return GENERIC_CAT_FALLBACK;
+  }
 
   function buildComponentTree(root, mode) {
     mode = mode || currentTreeMode || 'tree';
@@ -1210,6 +1231,47 @@
       parentEl.appendChild(item);
     }
 
+    // v3.39.3：通用 GLB 默认分类目录（合成行，下辖整件组件 buildNode；与项目浏览器同构）
+    function buildGenericCategoryGroup(title, groupKey, comps, parentEl) {
+      var item = document.createElement('div'); item.className = 'tree-item group-item';
+      var row = document.createElement('div'); row.className = 'tree-row group-row'; row.dataset.synthetic = '1'; row.dataset.group = groupKey;
+      var twirl = document.createElement('span'); twirl.className = 'twirl'; twirl.textContent = '▸';
+      var cbx = document.createElement('input'); cbx.type = 'checkbox'; cbx.className = 'cbx group-cbx';
+      var lbl = document.createElement('span'); lbl.className = 'lbl';
+      lbl.textContent = '▣ ' + title + ' (' + comps.length + ')';
+      lbl.title = '默认分类：' + title + ' · ' + comps.length + ' 个组件';
+      var expBtn = document.createElement('button'); expBtn.className = 'exp-btn'; expBtn.textContent = '⤓';
+      expBtn.title = '导出该分类下全部构件为 GLB（保留世界位置）'; expBtn.dataset.group = groupKey;
+      var allMeshes = [];
+      comps.forEach(function (c) { c.traverse(function (d) { if (d.isMesh) allMeshes.push(d); }); });
+      groupRows[groupKey] = { meshes: allMeshes, name: title };
+      var kids = document.createElement('div'); kids.className = 'tree-children collapsed';
+      row.appendChild(twirl); row.appendChild(cbx); row.appendChild(lbl); row.appendChild(expBtn);
+      item.appendChild(row); item.appendChild(kids);
+      var gkey = nextLazyKey();
+      lazyBuilders[gkey] = function () {
+        var frag = document.createDocumentFragment();
+        comps.forEach(function (c) { buildNode(c, frag); });
+        kids.appendChild(frag);
+      };
+      kids.dataset.lazy = gkey;
+      twirl.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (kids.classList.contains('collapsed')) {
+          ensureChildren(kids); kids.classList.remove('collapsed'); twirl.textContent = '▾';
+        } else { kids.classList.add('collapsed'); twirl.textContent = '▸'; }
+      });
+      cbx.addEventListener('click', function (e) { e.stopPropagation(); });
+      cbx.addEventListener('change', function () {
+        allMeshes.forEach(function (m) { m.userData.cbxVisible = cbx.checked; });
+        comps.forEach(function (c) { c.userData.cbxVisible = cbx.checked; });
+        kids.querySelectorAll('.tree-row[data-id] .cbx').forEach(function (c2) { c2.checked = cbx.checked; });
+        applyVisibility(); refreshTreeChecks();
+      });
+      cbx.checked = allMeshes.length > 0 && allMeshes.every(function (m) { return m.userData.cbxVisible !== false; });
+      parentEl.appendChild(item);
+    }
+
     // v3.7.5：多级维度树——末级到"系统类型"为止，不再展开到构件。
     // 楼层=楼层→系统分类→系统类型；专业=专业→系统分类→系统类型；系统=系统分类→系统类型。
     function buildDimTree(mode, container) {
@@ -1380,16 +1442,31 @@
         if (hasBimProps || !o.isMesh || !o.userData) return;
         if (o.userData.element_id || o.userData.revit_properties || o.userData.revit_properties_zh) hasBimProps = true;
       });
+      treeGenericMode = !hasBimProps;
       if (!hasBimProps) {
         if (currentModel) currentModel.traverse(function (o) {
           if (o.userData && o.userData.componentRoot) delete o.userData.componentRoot;
         });
         var hRoots = hierarchyRoots();
         if (!hRoots.length) container.innerHTML = '<div class="tree-empty">未识别到可分组构件</div>';
-        else hRoots.forEach(function (r) {
-          if (r.userData) r.userData.componentRoot = true;
-          buildNode(r, container);
-        });
+        else {
+          // v3.39.3：按默认分类归组（规则表顺序 + 默认分类兜底），分类下仍按整件组件展示
+          var gcatMap = {};
+          hRoots.forEach(function (r) {
+            if (r.userData) r.userData.componentRoot = true;
+            var gc = genericCategoryOf(r);
+            if (!gcatMap[gc]) gcatMap[gc] = [];
+            gcatMap[gc].push(r);
+          });
+          var gcats = Object.keys(gcatMap).sort(function (a, b) {
+            if (a === GENERIC_CAT_FALLBACK) return 1;
+            if (b === GENERIC_CAT_FALLBACK) return -1;
+            var ia = GENERIC_CAT_RULES.findIndex(function (x) { return x[0] === a; });
+            var ib = GENERIC_CAT_RULES.findIndex(function (x) { return x[0] === b; });
+            return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+          });
+          gcats.forEach(function (gc) { buildGenericCategoryGroup(gc, 'gcat:' + gc, gcatMap[gc], container); });
+        }
       } else {
         // 项目浏览器：从构件名/祖先名推断族类别与族名，形成 类别 → 族 → 类型 三级
         var catMap = {};
@@ -1586,16 +1663,25 @@
       }
       var row = treeRowForObject(obj);
       if (!row) {
-        var cat = detectFamilyCategory(obj);
-        var rp = realProps(obj);
-        var fam = rp['类型名称'] || rp['Type Name'] || extractFamilyName(obj.name || '');
-        var catRow = treeRowByGroup('family:' + cat);
-        if (catRow) {
-          openTreeRow(catRow);
-          var famRow = treeRowByGroup('family:' + cat + '|' + fam);
-          if (famRow) openTreeRow(famRow);
+        if (treeGenericMode) {
+          // 通用 GLB：先展开默认分类目录，再定位整件组件行
+          var gcomp = pickComponentOf(obj);
+          var gcat = genericCategoryOf(gcomp);
+          var gcatRow = treeRowByGroup('gcat:' + gcat);
+          if (gcatRow) openTreeRow(gcatRow);
+          row = treeRowForObject(gcomp) || treeRowForObject(obj);
+        } else {
+          var cat = detectFamilyCategory(obj);
+          var rp = realProps(obj);
+          var fam = rp['类型名称'] || rp['Type Name'] || extractFamilyName(obj.name || '');
+          var catRow = treeRowByGroup('family:' + cat);
+          if (catRow) {
+            openTreeRow(catRow);
+            var famRow = treeRowByGroup('family:' + cat + '|' + fam);
+            if (famRow) openTreeRow(famRow);
+          }
+          row = treeRowForObject(obj);
         }
-        row = treeRowForObject(obj);
       }
       if (!row) return;
       expandAncestorsForRow(row);   // 目标行可能已建但在折叠的目录里，逐级展开祖先
